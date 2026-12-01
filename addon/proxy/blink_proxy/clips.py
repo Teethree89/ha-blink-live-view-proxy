@@ -36,6 +36,98 @@ def _media_path(url: Any) -> str | None:
     path = urllib.parse.urlunsplit(("", "", parts.path, parts.query, ""))
     return path if path.startswith("/") and not path.startswith("//") else None
 
+async def v4_cloud_media(
+    blink: Any, since: datetime.datetime, pages: int
+) -> list[dict[str, Any]] | None:
+    """Blink's v4 cloud media list since a time, following pagination keys.
+
+    Media URLs come back as paths (see _media_path). None if v4 did not answer.
+    """
+    media: list[dict[str, Any]] = []
+    pagination_key: str | None = None
+    pages_with_clips = 0
+    # A page can hold only snapshot entries with no video; skipping a few
+    # of those must not count against the pages asked for, but it is
+    # still bounded so a misbehaving key cannot loop for ever.
+    for _request in range(pages + V4_MAX_EMPTY_PAGES):
+        query = {"start_time": get_time(since.timestamp())}
+        if pagination_key:
+            query["pagination_key"] = pagination_key
+        url = (
+            f"{blink.urls.base_url}/api/v4/accounts/{blink.account_id}"
+            f"/media?{urllib.parse.urlencode(query)}"
+        )
+        response = await blink_api.http_post(blink, url=url)
+        if not isinstance(response, dict) or not isinstance(
+            response.get("media"), list
+        ):
+            # The first page failing means v4 is not usable here; a later
+            # one failing keeps what was already listed.
+            return None if pagination_key is None else media
+
+        page_clips = []
+        for entry in response["media"]:
+            if not isinstance(entry, dict):
+                continue
+            path = _media_path(entry.get("media"))
+            if path is None:
+                continue
+            page_clips.append({**entry, "media": path})
+        media.extend(page_clips)
+        if page_clips:
+            pages_with_clips += 1
+            if pages_with_clips >= pages:
+                break
+
+        next_key = response.get("pagination_key")
+        if not next_key or next_key == pagination_key:
+            break
+        pagination_key = str(next_key)
+    return media
+
+
+# How many v4 pages with clips the motion check reads. It asks only for the
+# last refresh interval, so one page normally holds everything.
+MOTION_V4_PAGES = 2
+
+
+async def _request_videos_v4_first(blink: Any, time: Any = None, page: int = 0) -> Any:
+    """Stand-in for blinkpy.api.request_videos that asks Blink's v4 list first.
+
+    blinkpy 0.25.9 sets each camera's motion_detected and last_record in
+    BlinkSyncModule.check_new_videos from ``request_videos`` (page 1), which
+    calls ``GET /api/v1/accounts/{id}/media/changed``. That endpoint stopped
+    returning new clips (#92), so motion sensors never turned on and
+    last_record stayed null (#98). This answers that call from the v4 list in
+    the same {"media": [...]} shape, and falls back to the old endpoint when v4
+    gives no usable answer.
+
+    TEMPORARY, like ClipManager._cloud_media: remove together with it once a
+    blinkpy release checks motion against the v4 list. Tracked in #93.
+    """
+    original = _request_videos_v4_first.__wrapped__  # type: ignore[attr-defined]
+    if page <= 1:
+        stamp = time if time is not None else datetime.datetime.now().timestamp()
+        since = datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc)
+        media = await v4_cloud_media(blink, since, MOTION_V4_PAGES)
+        if media is not None:
+            return {"media": [item for item in media if not item.get("deleted")]}
+        LOGGER.warning(
+            "Blink's v4 clip list gave no usable answer for the motion check; "
+            "falling back to the older media/changed list"
+        )
+    return await original(blink, time=time, page=page)
+
+
+def install_motion_clip_patch() -> None:
+    """Point blinkpy's motion check at the v4 clip list. Safe to call twice."""
+    current = blink_api.request_videos
+    if getattr(current, "__wrapped__", None) is not None:
+        return
+    _request_videos_v4_first.__wrapped__ = current  # type: ignore[attr-defined]
+    blink_api.request_videos = _request_videos_v4_first
+
+
 class ClipManager:
     """Lists and downloads cloud and Sync Module local-storage clips."""
 
@@ -143,48 +235,7 @@ class ClipManager:
         self, since: datetime.datetime, pages: int
     ) -> list[dict[str, Any]] | None:
         """Follow the v4 list's pagination keys. None if v4 did not answer."""
-        blink = self.client._require_blink()
-        media: list[dict[str, Any]] = []
-        pagination_key: str | None = None
-        pages_with_clips = 0
-        # A page can hold only snapshot entries with no video; skipping a few
-        # of those must not count against the pages asked for, but it is
-        # still bounded so a misbehaving key cannot loop for ever.
-        for _request in range(pages + V4_MAX_EMPTY_PAGES):
-            query = {"start_time": get_time(since.timestamp())}
-            if pagination_key:
-                query["pagination_key"] = pagination_key
-            url = (
-                f"{blink.urls.base_url}/api/v4/accounts/{blink.account_id}"
-                f"/media?{urllib.parse.urlencode(query)}"
-            )
-            response = await blink_api.http_post(blink, url=url)
-            if not isinstance(response, dict) or not isinstance(
-                response.get("media"), list
-            ):
-                # The first page failing means v4 is not usable here; a later
-                # one failing keeps what was already listed.
-                return None if pagination_key is None else media
-
-            page_clips = []
-            for entry in response["media"]:
-                if not isinstance(entry, dict):
-                    continue
-                path = _media_path(entry.get("media"))
-                if path is None:
-                    continue
-                page_clips.append({**entry, "media": path})
-            media.extend(page_clips)
-            if page_clips:
-                pages_with_clips += 1
-                if pages_with_clips >= pages:
-                    break
-
-            next_key = response.get("pagination_key")
-            if not next_key or next_key == pagination_key:
-                break
-            pagination_key = str(next_key)
-        return media
+        return await v4_cloud_media(self.client._require_blink(), since, pages)
 
     async def _v1_cloud_media(
         self, since: datetime.datetime, pages: int
@@ -192,9 +243,10 @@ class ClipManager:
         blink = self.client._require_blink()
         media: list[dict[str, Any]] = []
         for page in range(1, pages + 1):
-            response = await blink_api.request_videos(
-                blink, time=since.timestamp(), page=page
+            request_videos = getattr(
+                blink_api.request_videos, "__wrapped__", blink_api.request_videos
             )
+            response = await request_videos(blink, time=since.timestamp(), page=page)
             items = response.get("media", []) if isinstance(response, dict) else []
             if not items:
                 break

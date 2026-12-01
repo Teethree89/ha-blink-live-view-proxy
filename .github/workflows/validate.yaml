@@ -193,6 +193,9 @@ jobs:
       - name: Cloud clip listing tests
         run: python tests/test_cloud_clips.py
 
+      - name: Motion clip tests
+        run: python tests/test_motion_clips.py
+
       - name: const export tests
         run: python tests/test_const_exports.py
 
