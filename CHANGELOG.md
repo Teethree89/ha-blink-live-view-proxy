@@ -9,6 +9,31 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.4.2] — 2026-12-01
+
+Fix Blink motion sensors that never turned on for cloud-clip accounts. Only the
+proxy changed; the integration version moves only to stay aligned. Update the
+add-on (or the standalone proxy). No Blink reauthentication is needed.
+
+### Fixed
+
+- **Motion sensors stayed off and `last_record` stayed empty on accounts that
+  save clips to the Blink cloud**
+  ([#98](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/98),
+  reported by @ivhazu). blinkpy 0.25.9 sets `motion_detected` and
+  `last_record` from the same `media/changed` clip list that Blink stopped
+  answering with new clips (#92). 1.3.2 moved only the clip viewer to the v4
+  list, so the motion check still saw nothing. It now asks the v4 list too,
+  with deleted clips left out, and falls back to `media/changed` if v4 gives
+  no usable answer. The add-on logs a warning when that fallback happens.
+  Sync Module (local storage) motion was never affected, and is unchanged.
+
+### Known limitations
+
+- Like the 1.3.2 clip fix, this is a temporary patch. Both are removed once a
+  blinkpy release carries the v4 list
+  ([#93](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/93)).
+
 ## [1.4.1] — 2026-11-26
 
 Live view on iPhones and iPads running iOS 17 and 18 now works, behind a new

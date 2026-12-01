@@ -442,6 +442,12 @@ class BlinkClient:
             session=self.session,
             callback=save_auth_callback,
         )
+        # Imported here: clips imports this module. Motion and last_record
+        # come from blinkpy's media/changed call, which Blink stopped
+        # answering with new clips (#98); this points it at the v4 list.
+        from .clips import install_motion_clip_patch
+
+        install_motion_clip_patch()
         blink = Blink(refresh_rate=60, session=self.session)
         blink.auth = auth
         self.blink = blink
