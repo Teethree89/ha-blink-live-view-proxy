@@ -196,6 +196,9 @@ jobs:
       - name: Motion clip tests
         run: python tests/test_motion_clips.py
 
+      - name: Startup media tests
+        run: python tests/test_startup_media.py
+
       - name: const export tests
         run: python tests/test_const_exports.py
 

@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+import aiohttp
+
 from .config import resolve_path
 
 LOGGER = logging.getLogger("blink-liveview-proxy")
@@ -35,10 +37,25 @@ PUBLIC_MESSAGES = {
     "success": "Blink authentication succeeded and the auth cache was saved.",
     "expired": "The Blink challenge expired. Start a new login to request a fresh PIN.",
     "credential_failure": "Blink rejected the login or could not start authentication.",
+    "network_failure": (
+        "Blink stopped answering or could not be reached before sign-in finished. "
+        "Check the network connection and try again."
+    ),
     "invalid_pin": "Blink rejected the PIN. Start a new login and use the newly issued PIN.",
     "failure": "Blink authentication failed. Start a new login and try again.",
     "reset": "Blink authentication was cleared. Start a new login to reconnect.",
 }
+
+# Timeouts and dropped connections say nothing about the credentials or the
+# PIN, so they must not be reported as Blink rejecting either (#97).
+NETWORK_ERRORS = (TimeoutError, OSError, aiohttp.ClientError)
+
+
+def unexpected_failure_code(err: BaseException, pin_submitted: bool) -> str:
+    if isinstance(err, NETWORK_ERRORS):
+        return "network_failure"
+    return "invalid_pin" if pin_submitted else "credential_failure"
+
 
 class AuthFlowError(RuntimeError):
     """A classified authentication failure whose details are safe to redact."""
@@ -321,13 +338,14 @@ class AuthenticationController:
             LOGGER.warning("%s", PUBLIC_MESSAGES.get(err.code, PUBLIC_MESSAGES["failure"]))
         except Exception as err:  # noqa: BLE001 - upstream errors must be redacted
             await candidate.close()
+            code = unexpected_failure_code(err, self._pin_submitted)
             if self.challenge_id == challenge_id:
-                self.failure_code = "invalid_pin" if self._pin_submitted else "credential_failure"
+                self.failure_code = code
                 self.state = "failure"
             # Exception text can contain request data in upstream libraries.
             LOGGER.warning(
                 "%s (%s; upstream details redacted)",
-                PUBLIC_MESSAGES["invalid_pin" if self._pin_submitted else "credential_failure"],
+                PUBLIC_MESSAGES[code],
                 type(err).__name__,
             )
         else:
