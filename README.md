@@ -24,9 +24,75 @@ on your LAN.
 It is an interoperability project for cameras you own. It is not affiliated
 with, endorsed by, or supported by Amazon or Blink.
 
+[![Open Blink Live View Proxy in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Teethree89&repository=ha-blink-live-view-proxy&category=integration)
+[![Add the add-on repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FTeethree89%2Fha-blink-live-view-proxy)
+[![Add the Blink Live View Proxy integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=blink_liveview_proxy)
+
 If this saves you a little time, [buy me a coffee](https://paypal.me/ABPaintball/5). Add `Blink Proxy` in the PayPal note so I know what it was for.
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-$5%20PayPal-00457C?logo=paypal)](https://paypal.me/ABPaintball/5)
+
+## Quickstart
+
+You need Home Assistant 2024.11.0 or newer and a Blink account with cameras.
+There are two parts: the **integration**, which you install from HACS and see
+in Home Assistant, and the **proxy**, a small service that signs in to Blink.
+
+**Home Assistant OS or Supervised**: the proxy runs as an add-on.
+
+1. Install **Blink Live View Proxy** from HACS with the first button above, or
+   search for it in HACS. Restart Home Assistant.
+2. Add the integration with the third button, or under **Settings → Devices &
+   services → Add integration**. Choose **Install the companion add-on**.
+   Home Assistant installs the add-on and then waits for you.
+3. Open the add-on (**Settings → Apps**, or **Add-ons** on older versions). In
+   **Configuration**, enter your Blink username and password, then start it.
+4. When the add-on log says Blink sent a PIN, enter it in `blink_2fa_code` and
+   save **without restarting** the add-on. Clear the PIN once the log reports
+   success.
+5. Back in the setup screen, select **The add-on is running — continue**. The
+   proxy address and token are filled in for you.
+
+**Any other Home Assistant install**: run the proxy on a Linux host or in
+Docker.
+
+1. Start the proxy. On a Linux host with systemd:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Teethree89/ha-blink-live-view-proxy/main/scripts/bootstrap.sh | sudo bash
+   ```
+
+   It prints the proxy URL and how to read its token. For Docker, see
+   [Option C](#option-c--docker-nas-or-any-host-without-systemd).
+2. Install the integration from HACS, restart Home Assistant, add **Blink Live
+   View Proxy**, choose **Connect to a proxy I already run**, and enter the URL
+   and token.
+3. Open **Blink Live View Proxy** in the sidebar, select **Authentication**,
+   and sign in to Blink with the PIN it sends.
+
+Your cameras then appear in Home Assistant. For live-view buttons, open the
+sidebar panel's **YAML** tab, which builds a ready-made dashboard (see
+[Dashboards](#dashboards)). The full steps, options and troubleshooting are
+under [Install Options](#install-options) and in the
+[install guide](docs/INSTALL.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    B[Blink cloud] <-->|Blink API and live view| P[Proxy: add-on, systemd or Docker]
+    P <-->|Local API with proxy token| H[Home Assistant integration]
+    H -->|Cameras, sensors, alarm panels| A[Dashboards and automations]
+    H -->|Live view, clips, push-to-talk| U[Browser and Home Assistant app]
+```
+
+The proxy holds the Blink session. It signs in with
+[BlinkPy](https://github.com/fronzbot/blinkpy), keeps the tokens fresh, polls
+camera state, and turns Blink's live-view stream into MPEG-TS and HLS that
+browsers can play. Home Assistant talks only to the proxy, using a proxy API
+token, and never stores your Blink password or PIN. Browsers and the Home
+Assistant app reach live view and clips through Home Assistant, never by
+connecting to the proxy directly.
 
 ## What Works
 
