@@ -23,6 +23,7 @@ from blinkpy.livestream import BlinkLiveStream
 
 from .config import create_client_session, load_json_file, resolve_path, save_json_file
 from .auth_flow import AuthFlowError
+from .camera_media import install_camera_media_guard
 from .constants import (
     IMMI_AUDIO_CONFIG_SEQUENCE,
     IMMI_DATA_FLAG_ACCESSORY_MESSAGE,
@@ -448,6 +449,8 @@ class BlinkClient:
         from .clips import install_motion_clip_patch
 
         install_motion_clip_patch()
+        # A stalled thumbnail or clip download must not fail the login (#97).
+        install_camera_media_guard()
         blink = Blink(refresh_rate=60, session=self.session)
         blink.auth = auth
         self.blink = blink

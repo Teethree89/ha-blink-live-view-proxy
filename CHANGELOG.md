@@ -9,6 +9,30 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.4.3] — 2026-12-03
+
+Fix a proxy that signed in to Blink and then served no cameras, because one
+slow thumbnail download failed the whole startup. Only the proxy changed; the
+integration version moves only to stay aligned. Update the add-on (or the
+standalone proxy). No Blink reauthentication is needed.
+
+### Fixed
+
+- **The proxy refreshed its Blink session, then logged "Blink rejected the
+  login or could not start authentication. (TimeoutError…)" and `/cameras`
+  answered 503 until the next restart**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97),
+  reported by @rvhs03). During startup blinkpy 0.25.9 downloads every
+  camera's latest thumbnail and clip, one after another. It guards each
+  request but not the download of its body, so one thumbnail or clip that
+  stalled after Blink had started answering ended the startup. Slow
+  connections with several cameras hit it most. The proxy no longer downloads
+  the clips, which it never used, and a failed thumbnail is logged and
+  fetched again at the next refresh.
+- **Timeouts and dropped connections during sign-in were reported as Blink
+  rejecting the login or the PIN.** They now say Blink could not be reached or
+  stopped answering.
+
 ## [1.4.2] — 2026-12-01
 
 Fix Blink motion sensors that never turned on for cloud-clip accounts. Only the
