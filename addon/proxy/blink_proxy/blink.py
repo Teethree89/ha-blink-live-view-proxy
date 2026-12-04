@@ -9,6 +9,7 @@ import logging
 import os
 import ssl
 import sys
+import time
 import urllib.parse
 import uuid
 from dataclasses import dataclass
@@ -159,6 +160,36 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
         # None until it has said anything. A Wired Floodlight reports as the
         # session opens; a camera without a lamp never does.
         self.flood_light: bool | None = None
+        # Set the moment the IMMI connection from Blink is gone, for any
+        # reason. poll() waits on it instead of sleeping out the whole polling
+        # interval (15 s), so a session Blink dropped is ended at once rather
+        # than left open to its clients with nothing coming (#97).
+        self._target_lost = asyncio.Event()
+        # What the session amounted to, for the one line logged when it ends.
+        self._opened_at: float | None = None
+        self._first_video_at: float | None = None
+        self._video_bytes = 0
+
+    @property
+    def _label(self) -> str:
+        return str(getattr(self.camera, "name", "") or "(unnamed)")
+
+    def _session_summary(self) -> str:
+        """How long the session ran and what video it carried, in words."""
+        if self._opened_at is None:
+            return "before it opened"
+        elapsed = time.monotonic() - self._opened_at
+        if self._first_video_at is None:
+            return f"{elapsed:.1f}s after it opened, before any video arrived"
+        first = self._first_video_at - self._opened_at
+        return (
+            f"{elapsed:.1f}s after it opened; the first video arrived "
+            f"{first:.1f}s in and {self._video_bytes} bytes came in all"
+        )
+
+    async def auth(self) -> None:
+        self._opened_at = time.monotonic()
+        await super().auth()
 
     @staticmethod
     def _add_fixed_string(buffer: bytearray, value: str | None, length: int) -> None:
@@ -325,6 +356,10 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                     )
                     continue
 
+                if self._first_video_at is None:
+                    self._first_video_at = time.monotonic()
+                self._video_bytes += len(payload)
+
                 # Nothing comes back while the guard is still finding out
                 # whether the audio the camera announced is coming.
                 payload = self._audio_guard.push(payload)
@@ -335,21 +370,91 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 await self._write_to_clients(payload)
 
                 await asyncio.sleep(0)
-
-            # A stream that ends inside the guard's wait still owes its clients
-            # what it sent.
-            tail = self._audio_guard.flush()
-            if tail:
-                await self._write_to_clients(tail)
+            # Either end may have closed it: Blink, or this side tearing down.
+            LOGGER.info("The live view for %s ended %s", self._label, self._session_summary())
+        except (ConnectionResetError, BrokenPipeError):
+            # Blink's end hung up. That is a fact about the session, not a
+            # fault here, and a traceback buried the one thing worth knowing:
+            # how far the session got before it went (#97).
+            LOGGER.warning(
+                "Blink reset the live-view connection for %s %s. Blink or the "
+                "camera ended this session; the proxy did not.",
+                self._label,
+                self._session_summary(),
+            )
         except ssl.SSLError as err:
             if err.reason != "APPLICATION_DATA_AFTER_CLOSE_NOTIFY":
                 LOGGER.exception("SSL error while receiving Blink IMMI data")
         except Exception:
             LOGGER.exception("Error while receiving Blink IMMI data")
         finally:
+            # A stream that ends inside the guard's wait still owes its clients
+            # what it sent, however it ended: a reset used to skip this and
+            # throw away the start of the picture.
+            with contextlib.suppress(Exception):
+                tail = self._audio_guard.flush()
+                if tail:
+                    await self._write_to_clients(tail)
+            self._target_lost.set()
             if self.target_writer is not None and not self.target_writer.is_closing():
                 self.target_writer.close()
+            # Nothing more is coming, so the clients hear so now. Left to
+            # BlinkPy they stayed open until poll() next woke, up to a whole
+            # polling interval later, which a player or Home Assistant's
+            # stream worker could only spend waiting.
+            for writer in list(self.clients):
+                if not writer.is_closing():
+                    writer.close()
             LOGGER.debug("Receiving was aborted, aborting sending")
+
+    async def poll(self) -> None:
+        """Keep Blink's live-view command alive, and end it once the feed is gone.
+
+        BlinkPy's own loop, with two changes. It wakes the moment recv() loses
+        the connection instead of sleeping out the polling interval, so the
+        command is closed with the session rather than up to 15 s after it.
+        And a failed status is told in words: 523 is Blink's own verdict that
+        the live view failed, which the bare dictionary did not say.
+        """
+        blink = self.camera.sync.blink
+        network_id = self.camera.network_id
+        try:
+            while not self._target_lost.is_set():
+                response = await blink_api.request_command_status(
+                    blink, network_id, self.command_id
+                )
+                LOGGER.debug("Live-view command status: %s", response)
+                if not isinstance(response, dict) or response.get("status_code", 0) != 908:
+                    status = response if not isinstance(response, dict) else (
+                        f"status {response.get('status_code')}: "
+                        f"{response.get('status_msg') or response.get('message') or ''}"
+                    )
+                    LOGGER.warning(
+                        "Blink reports the live view for %s has failed (%s), %s.",
+                        self._label,
+                        str(status).rstrip(": "),
+                        self._session_summary(),
+                    )
+                    break
+                finished = False
+                for command in response.get("commands", []):
+                    if command.get("id") == self.command_id:
+                        finished = command.get("state_condition") not in ("new", "running")
+                        break
+                if finished:
+                    LOGGER.debug("Blink live-view command %s has finished", self.command_id)
+                    break
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(
+                        self._target_lost.wait(), timeout=self.polling_interval
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            LOGGER.exception("Error while polling the Blink live-view command")
+        finally:
+            with contextlib.suppress(Exception):
+                await blink_api.request_command_done(blink, network_id, self.command_id)
 
 class BlinkClient:
     """Owns BlinkPy auth/session state and camera lookup."""

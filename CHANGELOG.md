@@ -9,6 +9,35 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.4.4] — 2026-12-04
+
+End a live view as soon as Blink drops it, keep the video it already sent, and
+log how far it got. Only the proxy changed; the integration version moves only
+to stay aligned. Update the add-on (or the standalone proxy). No Blink
+reauthentication is needed.
+
+### Fixed
+
+- **A live view Blink had dropped stayed open for up to 15 more seconds, and
+  the log showed only a `ConnectionResetError` traceback**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97),
+  reported by @rvhs03). The proxy noticed the drop only at its next check of
+  Blink's live-view status, every 15 seconds, so players and Home
+  Assistant's stream kept waiting on a session that was already over. It now
+  ends the session the moment Blink's connection goes.
+- **Video already received could be thrown away when Blink reset the
+  connection.** If the reset came while the proxy was still checking whether
+  the camera's announced audio was arriving, the video it was holding was
+  discarded. It is now always sent on.
+- **The log now says how far a dropped session got.** A reset is logged as
+  one line, for example `Blink reset the live-view connection for Front Door
+  10.1s after it opened; the first video arrived 9.6s in and 60536 bytes came
+  in all`. A failed status from Blink is logged with its own message, such as
+  `status 523: Live view failed`.
+
+This does not stop Blink ending a session early. It makes each failure end
+cleanly and leaves a record of what happened.
+
 ## [1.4.3] — 2026-12-03
 
 Fix a proxy that signed in to Blink and then served no cameras, because one
