@@ -27,6 +27,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from aiohttp import ClientError, ClientTimeout
+
 from .clips import ClipManager, clip_id, printable_clip
 from .constants import LOGGER_NAME
 
@@ -109,6 +111,36 @@ def prune_directory(
     return removed
 
 
+# Experimental policy: keep cache-miss admission + acquisition below Core's
+# existing 75s read timeout. These bounds are not household calibration.
+CLOUD_ORIGINAL_QUEUE = 3
+CLOUD_ORIGINAL_TOTAL = 30
+CLOUD_ORIGINAL_IDLE = 8
+CLOUD_ORIGINAL_CONNECT = 5
+CLOUD_ORIGINAL_MAX_BYTES = 32 * 1024 * 1024
+
+
+class ClipDownloadBusy(RuntimeError):
+    """The cold-original queue budget expired."""
+
+
+@contextlib.asynccontextmanager
+async def _download_guard(lock, deadline):
+    if deadline is None:
+        async with lock:
+            yield
+        return
+    try:
+        async with asyncio.timeout_at(deadline):
+            await lock.acquire()
+    except TimeoutError:
+        raise ClipDownloadBusy from None
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 class ClipCache:
     """Fetch-once storage for clips, keyed by the same id the listing hands out."""
 
@@ -158,25 +190,34 @@ class ClipCache:
     def _lock(self, name: str) -> asyncio.Lock:
         return self._locks.setdefault(name, asyncio.Lock())
 
-    async def ensure_clip(self, manager: ClipManager, clip: dict[str, Any]) -> Path:
+    async def ensure_clip(
+        self, manager: ClipManager, clip: dict[str, Any], *, cold_original: bool = False
+    ) -> Path:
         """Return the cached copy of a clip, fetching it from Blink first if needed."""
         key = clip_id(clip)
         target = self.clip_path(key)
-        async with self._lock(key):
+        deadline = (
+            asyncio.get_running_loop().time() + CLOUD_ORIGINAL_QUEUE
+            if cold_original else None
+        )
+        async with _download_guard(self._lock(key), deadline):
             cached = self.cached_clip(key)
             if cached is not None:
                 return cached
 
             self.root.mkdir(parents=True, exist_ok=True)
             partial = target.with_suffix(".mp4.part")
-            async with self._download_slot:
-                response = await manager.open_clip_response(clip)
-                try:
-                    with partial.open("wb") as handle:
-                        async for chunk in response.content.iter_chunked(102400):
-                            handle.write(chunk)
-                finally:
-                    response.close()
+            async with _download_guard(self._download_slot, deadline):
+                if cold_original:
+                    await self._fetch_cloud_original(manager, clip, partial)
+                else:
+                    response = await manager.open_clip_response(clip)
+                    try:
+                        with partial.open("wb") as handle:
+                            async for chunk in response.content.iter_chunked(102400):
+                                handle.write(chunk)
+                    finally:
+                        response.close()
 
             if not self._usable(partial):
                 with contextlib.suppress(FileNotFoundError):
@@ -196,6 +237,41 @@ class ClipCache:
                 target.stat().st_size,
             )
             return target
+
+    async def _fetch_cloud_original(self, manager, clip, partial):
+        timeout = ClientTimeout(
+            total=CLOUD_ORIGINAL_TOTAL, connect=CLOUD_ORIGINAL_CONNECT,
+            sock_connect=CLOUD_ORIGINAL_CONNECT, sock_read=CLOUD_ORIGINAL_IDLE,
+        )
+        complete = False
+        try:
+            # Also bound pre-GET work (e.g. an existing session refresh).
+            async with asyncio.timeout(CLOUD_ORIGINAL_TOTAL):
+                response = await manager.open_clip_response(clip, timeout=timeout)
+                try:
+                    declared = response.content_length
+                    if declared is not None and declared > CLOUD_ORIGINAL_MAX_BYTES:
+                        raise RuntimeError("Blink original exceeds the download limit")
+                    received = 0
+                    with partial.open("wb") as handle:
+                        async for chunk in response.content.iter_chunked(102400):
+                            received += len(chunk)
+                            if received > CLOUD_ORIGINAL_MAX_BYTES:
+                                raise RuntimeError("Blink original exceeds the download limit")
+                            handle.write(chunk)
+                    if not received:
+                        raise RuntimeError("Blink original is empty")
+                finally:
+                    response.close()
+            complete = True
+        except TimeoutError:
+            raise
+        except ClientError:
+            raise RuntimeError("Blink original response was interrupted") from None
+        finally:
+            if not complete:
+                with contextlib.suppress(FileNotFoundError):
+                    partial.unlink()
 
     async def ensure_thumbnail(
         self,
