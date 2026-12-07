@@ -9,6 +9,32 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.4.5] — 2026-12-07
+
+Log a summary for every live view, including the ones that work, and let
+add-on users turn off the live-view token. The proxy and the add-on changed;
+the integration version moves only to stay aligned. Update the add-on (or the
+standalone proxy). No Blink reauthentication is needed.
+
+### Fixed
+
+- **A live view closed by its viewer left no summary in the log**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  1.4.4 logged one line when Blink ended or reset a session, but not when the
+  player was closed, which is how a healthy session ends. Those now log
+  `The live view for <camera> was closed by the proxy …` with the same
+  timing and byte counts, so a working camera's rate can be compared with a
+  failing one's.
+
+### Added
+
+- **`send_liveview_token` can be set on the add-on**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  A systemd or Docker install could always turn it off in `config.json`; the
+  add-on could not. It is optional and hidden: add
+  `send_liveview_token: false` in the add-on's Configuration, "Edit in YAML",
+  and restart. Nothing changes for anyone who does not set it.
+
 ## [1.4.4] — 2026-12-04
 
 End a live view as soon as Blink drops it, keep the video it already sent, and

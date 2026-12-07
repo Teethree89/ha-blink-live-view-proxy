@@ -372,6 +372,17 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 await asyncio.sleep(0)
             # Either end may have closed it: Blink, or this side tearing down.
             LOGGER.info("The live view for %s ended %s", self._label, self._session_summary())
+        except asyncio.CancelledError:
+            # The usual ending: the viewer closed the player and the proxy
+            # tore the session down. CancelledError is not an Exception, so
+            # without this clause a healthy session left no summary at all,
+            # which is the very line to compare a failing camera against.
+            LOGGER.info(
+                "The live view for %s was closed by the proxy %s",
+                self._label,
+                self._session_summary(),
+            )
+            raise
         except (ConnectionResetError, BrokenPipeError):
             # Blink's end hung up. That is a fact about the session, not a
             # fault here, and a traceback buried the one thing worth knowing:
