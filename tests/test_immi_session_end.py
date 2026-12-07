@@ -181,6 +181,45 @@ def test_reset_before_video() -> None:
     check("before any video arrived" in handler.text(logging.WARNING), "and the log says no video came")
 
 
+def test_viewer_close_is_summarised() -> None:
+    print("a session the viewer closes")
+    handler = capture()
+    try:
+
+        async def go() -> tuple[bool, FakeWriter, int]:
+            stream = new_stream()
+            data = ts_packets(320)
+            reader = asyncio.StreamReader()
+            reader.feed_data(immi(data))
+            stream.target_reader = reader
+            stream.target_writer = FakeWriter()
+            client = FakeWriter()
+            stream.clients = [client]
+            task = asyncio.create_task(stream.recv())
+            await asyncio.sleep(0.05)
+            # What LiveViewHandle.close() does when the viewer hangs up.
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                return True, client, len(data)
+            return False, client, len(data)
+
+        cancelled, client, size = asyncio.run(go())
+    finally:
+        release(handler)
+    check(cancelled, "the cancellation still propagates")
+    check(client.closed, "the client is closed")
+    lines = [
+        r.getMessage() for r in handler.records if "The live view for Front Door" in r.getMessage()
+    ]
+    check(len(lines) == 1, f"exactly one summary line is logged ({len(lines)})")
+    check(
+        bool(lines) and "closed by the proxy" in lines[0] and f"{size} bytes" in lines[0],
+        "saying the proxy closed it, with the bytes that came",
+    )
+
+
 def with_command_api(statuses: list[dict]) -> tuple[list[str], object, object]:
     calls: list[str] = []
     original = (blink_mod.blink_api.request_command_status, blink_mod.blink_api.request_command_done)
@@ -255,6 +294,7 @@ def test_poll_finished_command() -> None:
 def main() -> int:
     test_reset_keeps_held_video_and_closes_clients()
     test_reset_before_video()
+    test_viewer_close_is_summarised()
     test_poll_wakes_when_connection_is_lost()
     test_poll_reports_523()
     test_poll_finished_command()
