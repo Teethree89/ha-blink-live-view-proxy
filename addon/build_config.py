@@ -45,8 +45,9 @@ for key in (
         config[key] = value
 
 # Only when it was set, so the proxy's own default applies otherwise.
-if isinstance(options.get("hls_keyframe_segments"), bool):
-    config["hls_keyframe_segments"] = options["hls_keyframe_segments"]
+for key in ("hls_keyframe_segments", "send_liveview_token"):
+    if isinstance(options.get(key), bool):
+        config[key] = options[key]
 
 json.dump(config, sys.stdout, indent=2)
 print()

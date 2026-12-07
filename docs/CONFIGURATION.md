@@ -314,6 +314,14 @@ runs). This isn't a rigorous benchmark and Blink can still end sessions
 early either way, but the pattern was consistent enough that `true` is now
 the default. Set it back to `false` if you hit issues and want to compare.
 
+On the add-on it is optional and not shown by default; add
+`send_liveview_token: false` in the add-on's Configuration, "Edit in YAML",
+and restart the add-on. Removing the line goes back to the default. It is
+worth one try if a camera starts but sends far less video than normal, which
+the add-on log shows as a `Blink reset the live-view connection …` line with
+only a few kilobytes per second
+([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+
 ## Push-to-Talk
 
 **This is the one feature that needs an HTTPS address.** Browsers only expose

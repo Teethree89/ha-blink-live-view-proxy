@@ -1009,6 +1009,41 @@ def test_addon_reaches_the_options_that_matter() -> None:
             f"{key} is a key the proxy actually reads ({key})",
         )
 
+    # The optional switches: settable, never written into a new install, and
+    # forwarded only when someone set them (#91, #97).
+    import contextlib
+    import io
+    import tempfile
+
+    for key in ("hls_keyframe_segments", "send_liveview_token"):
+        check(config["schema"].get(key) == "bool?", f"{key} is an optional add-on switch")
+        check(key not in config["options"], f"{key} is not written into a new install")
+        check(f'"{key}"' in defaults, f"{key} is a key the proxy actually reads")
+
+    def generated(options: dict) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "options.json"
+            path.write_text(json.dumps(options))
+            source = build.replace('"/data/options.json"', repr(str(path)))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                exec(compile(source, "build_config.py", "exec"), {"__name__": "__main__"})
+            return json.loads(out.getvalue())
+
+    base = {"port": 8088, "cameras": []}
+    check(
+        "send_liveview_token" not in generated(base),
+        "unset, the token switch is left out so the proxy's default applies",
+    )
+    check(
+        generated({**base, "send_liveview_token": False}).get("send_liveview_token") is False,
+        "send_liveview_token: false reaches the proxy as false",
+    )
+    check(
+        generated({**base, "send_liveview_token": True}).get("send_liveview_token") is True,
+        "send_liveview_token: true reaches the proxy as true",
+    )
+
 
 def test_a_tag_cannot_ship_the_wrong_version() -> None:
     print("\nthe tag and the build agree, or nothing publishes")

@@ -60,6 +60,12 @@ schema:
   # stream otherwise). Optional and absent from `options:`, so it is only
   # written by someone who adds it in the add-on's YAML editor.
   hls_keyframe_segments: bool?
+  # Send Blink's live-view token in the IMMI handshake (the proxy's default,
+  # true) or the zero bytes stock BlinkPy sends. A systemd or Docker install
+  # could always set it in config.json; an add-on could not, so a camera that
+  # streams far below its normal rate could not be tried without it (#97).
+  # Optional and absent from `options:`, like the one above.
+  send_liveview_token: bool?
 ports:
   8088/tcp: null
 ports_description:
