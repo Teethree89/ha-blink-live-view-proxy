@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import pathlib
 import shutil
@@ -101,12 +102,14 @@ class Proxy:
 
     def __init__(self, tmp: pathlib.Path) -> None:
         from blink_fakes import FakeBlink
-        from blink_proxy import report
+        from blink_proxy import debuglog, report
         from blink_proxy.blink import BlinkClient
         from blink_proxy.devices import DevicePoller
         from blink_proxy.routes import (
             auth_status_handler,
             cameras_handler,
+            debug_logging_handler,
+            debug_logging_set_handler,
             devices_handler,
             health_handler,
             report_handler,
@@ -115,6 +118,7 @@ class Proxy:
         )
 
         report.install_recent_log()
+        debuglog.install_debug_switch()
         self.stream_hits: list[float] = []
         config = {"auth_file": str(tmp / "auth.json"), "cameras": {}, "proxy_token": PROXY_TOKEN,
                   "send_liveview_token": True, "liveview_stats": "frames"}
@@ -140,11 +144,13 @@ class Proxy:
             ("/auth/status", auth_status_handler),
             ("/status", status_handler),
             ("/report", report_handler),
+            ("/debug-logging", debug_logging_handler),
             ("/cameras", cameras_handler),
             ("/devices", devices_handler),
             ("/cameras/{slug}/snapshot.jpg", snapshot_handler),
         ):
             app.router.add_get(path, handler)
+        app.router.add_post("/debug-logging", debug_logging_set_handler)
         app.router.add_get("/cameras/{slug}/mpegts", self._dead_stream)
         self.app = app
         self.port = free_port()
@@ -425,6 +431,21 @@ async def stage_panel(ha: HomeAssistant, proxy: Proxy, expect_guard_warning: boo
         await area.scroll_into_view_if_needed()
         await page.screenshot(path=str(ha.config / "panel-report.png"), full_page=True)
         notice = await page.locator(".notice").first.inner_text() if await page.locator(".notice").count() else ""
+
+        # The debug switch: on, which the proxy (in this process) obeys, then off.
+        debug_on = page.locator("#debug-on")
+        debug_seen = await debug_on.count() > 0
+        debug_level = debug_after = logging.NOTSET
+        debug_text = ""
+        if debug_seen:
+            await debug_on.click()
+            await page.locator("#debug-off").wait_for(timeout=15_000)
+            debug_level = logging.getLogger().level
+            debug_text = await page.locator(".report .debug").inner_text()
+            await page.screenshot(path=str(ha.config / "panel-debug.png"), full_page=True)
+            await page.locator("#debug-off").click()
+            await page.locator("#debug-on").wait_for(timeout=15_000)
+            debug_after = logging.getLogger().level
         await browser.close()
 
     say(f"  notice: {notice!r}")
@@ -440,6 +461,9 @@ async def stage_panel(ha: HomeAssistant, proxy: Proxy, expect_guard_warning: boo
         check("failed before any video arrived" in shown, "and Home Assistant's warning from the stream stage")
     leaks = [s for s in (PROXY_TOKEN, ha.token, "127.0.0.1", str(proxy.port), "SERIAL") if s in shown]
     check(not leaks, f"with no token, address or serial in it{f' (found {leaks})' if leaks else ''}")
+    check(debug_seen, "the report card has the debug switch")
+    check(debug_level == logging.DEBUG and "On until" in debug_text, "Turn on puts the proxy at DEBUG and says until when")
+    check(debug_after not in (logging.NOTSET, logging.DEBUG), "Turn off puts it back")
     check(not page_errors, f"the panel raised no script errors{f': {page_errors}' if page_errors else ''}")
     (ha.config / "environment-report.md").write_text(shown)
 

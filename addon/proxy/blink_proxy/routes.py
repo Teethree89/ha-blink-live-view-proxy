@@ -19,7 +19,7 @@ from typing import Any
 
 from aiohttp import web
 
-from . import report, selfupdate
+from . import debuglog, report, selfupdate
 from .auth import (
     check_auth_control_authorized,
     check_authorized,
@@ -325,9 +325,42 @@ async def report_handler(request: web.Request) -> web.Response:
             "cameras": report.camera_rows(request.app.get("client")),
             "sessions": list(recent.sessions) if recent else [],
             "problems": list(recent.problems) if recent else [],
+            "debug_logging": _debug_state(),
         },
         headers={"Cache-Control": "no-store"},
     )
+
+def _debug_state() -> dict[str, Any]:
+    switch = debuglog.debug_switch()
+    return switch.state() if switch else {"enabled": False}
+
+async def debug_logging_handler(request: web.Request) -> web.Response:
+    """Whether full debug logging is on, and until when. See debuglog.py."""
+    check_authorized(request)
+    return web.json_response(_debug_state(), headers={"Cache-Control": "no-store"})
+
+async def debug_logging_set_handler(request: web.Request) -> web.Response:
+    """Turn full debug logging on for some minutes, or off.
+
+    Header-authenticated: it changes what the process writes to its log, which
+    a pasted link must not be able to do.
+    """
+    check_header_authorized(request, "Debug logging")
+    if request.content_length is not None and request.content_length > 4096:
+        raise web.HTTPRequestEntityTooLarge(max_size=4096, actual_size=request.content_length)
+    try:
+        body = await request.json()
+    except ValueError as err:
+        raise web.HTTPBadRequest(text="Body must be JSON\n") from err
+    if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+        raise web.HTTPBadRequest(text="Body must be {\"enabled\": true|false, \"minutes\": n}\n")
+    switch = debuglog.install_debug_switch()
+    state = (
+        switch.turn_on(body.get("minutes", debuglog.DEFAULT_MINUTES))
+        if body["enabled"]
+        else switch.turn_off()
+    )
+    return web.json_response(state, headers={"Cache-Control": "no-store"})
 
 async def update_handler(request: web.Request) -> web.Response:
     """Start this install's own updater. Header-authenticated, and body-free.
@@ -1135,6 +1168,7 @@ async def make_app(
     proxy_token = os.getenv(config["proxy_token_env"], config.get("proxy_token", ""))
 
     report.install_recent_log()
+    debuglog.install_debug_switch()
     app = web.Application(client_max_size=4096)
     app["client"] = None
     app["broker"] = broker
@@ -1185,6 +1219,8 @@ async def make_app(
     app.router.add_get("/health", health_handler)
     app.router.add_get("/status", status_handler)
     app.router.add_get("/report", report_handler)
+    app.router.add_get("/debug-logging", debug_logging_handler)
+    app.router.add_post("/debug-logging", debug_logging_set_handler)
     app.router.add_get("/auth/status", auth_status_handler)
     app.router.add_post("/auth/login", auth_login_handler)
     app.router.add_post("/auth/pin", auth_pin_handler)

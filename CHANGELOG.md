@@ -9,6 +9,27 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.5.2] — 2026-12-08
+
+Turn on full debug logging from the dashboard, for a limited time. The
+integration, the proxy and the add-on all changed: update both the
+integration (HACS) and the add-on (or the standalone proxy). No Blink
+reauthentication is needed.
+
+### Added
+
+- **A debug logging switch**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  The **Report a problem** card on the panel's **Overview** tab can turn the
+  whole proxy, blinkpy included, to DEBUG for 30 minutes. It turns itself off
+  when the time is up, or with **Turn off**, and a restart goes back to the
+  configured level. The lines go to the proxy's own log (the add-on's **Log**
+  tab), redacted like the environment report: credentials, tokens, URLs,
+  account ids and e-mail addresses are removed, and blinkpy's live-view sign-in
+  header fields are left out. Only administrators see the switch. The
+  environment report says whether it is on. The proxy serves it at
+  `GET`/`POST /debug-logging`.
+
 ## [1.5.1] — 2026-12-08
 
 Write `liveview_stats: "off"` with quotes. The proxy and the add-on changed;

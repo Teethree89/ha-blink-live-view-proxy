@@ -100,6 +100,18 @@ class BlinkLiveviewProxyClient:
         """The proxy's redacted half of the environment report (1.5.0 and later)."""
         return await self._request_json("/report")
 
+    async def async_get_debug_logging(self) -> dict[str, Any]:
+        """Whether the proxy's full debug logging is on (1.5.2 and later)."""
+        return await self._request_json("/debug-logging")
+
+    async def async_set_debug_logging(self, enabled: bool, minutes: int) -> dict[str, Any]:
+        """Turn the proxy's full debug logging on for some minutes, or off."""
+        return await self._request_json(
+            "/debug-logging",
+            method="POST",
+            json_body={"enabled": enabled, "minutes": minutes},
+        )
+
     async def async_get_devices(self, poll_seconds: int) -> dict[str, Any]:
         """Fetch camera and sync module state, and keep the proxy's poll alive.
 

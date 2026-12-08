@@ -61,12 +61,12 @@ _REDACTIONS = (
 )
 
 
-def redact(text: str) -> str:
+def redact(text: str, limit: int = MAX_MESSAGE_CHARS) -> str:
     """Text with the things that must not be pasted in public taken out."""
     for pattern, replacement in _REDACTIONS:
         text = pattern.sub(replacement, text)
-    if len(text) > MAX_MESSAGE_CHARS:
-        text = text[:MAX_MESSAGE_CHARS] + " …"
+    if len(text) > limit:
+        text = text[:limit] + " …"
     return text
 
 
