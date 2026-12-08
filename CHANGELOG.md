@@ -9,6 +9,46 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.5.0] — 2026-12-08
+
+Stop Home Assistant retrying a camera that never played, add a switch for the
+latency-stats report Blink receives during a live view, and add an environment
+report for bug reports. The integration, the proxy and the add-on all changed:
+update both the integration (HACS) and the add-on (or the standalone proxy). No
+Blink reauthentication is needed.
+
+### Fixed
+
+- **Home Assistant kept waking a camera that never played**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  Home Assistant retries a failed stream until an idle timer ends it, and that
+  timer only starts once video arrives or a player asks for it. A camera that
+  failed before its first video was retried, 10 s longer each time, until Core
+  restarted. The integration now starts the timer itself, so such a stream
+  ends about a minute later unless a player is still asking for it, and logs
+  `Home Assistant's stream for camera.… failed before any video arrived`.
+  Streams with **Preload stream** on keep retrying, as before.
+
+### Added
+
+- **`liveview_stats`**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  During a live view the proxy sends Blink a latency-stats report every second,
+  which has always said zero frames were shown. `zero` keeps that and is the
+  default. `frames` reports the video frames actually received. `off` sends
+  only the keep-alive. It is a hidden add-on option (add
+  `liveview_stats: frames` under **Edit in YAML**) and a `config.json` key.
+  A session line from a non-default mode names the mode and the frames counted.
+  All three modes play on a working camera.
+- **Environment report.** The panel's **Overview** tab has a **Report a
+  problem** card. **Copy environment report** copies, ready for GitHub, the
+  Home Assistant, integration and proxy versions and platform, every camera's
+  model and firmware, the live-view settings, failing checks, recent live-view
+  summaries, and recent warnings. Credentials, tokens, serials, ids, URLs,
+  addresses and e-mail are left out. The proxy serves its half at `GET /report`.
+- **A bug report template** on GitHub asks for that report and for the models
+  and firmware of the cameras that fail and the ones that work.
+
 ## [1.4.5] — 2026-12-07
 
 Log a summary for every live view, including the ones that work, and let
