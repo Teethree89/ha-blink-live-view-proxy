@@ -178,6 +178,30 @@ stay in, because they are how log lines are matched to cameras. A proxy from
 before 1.5.0 has no `/report` route, and the report says so in place of its
 half.
 
+## Debug logging
+
+Some problems only show in DEBUG lines: what Blink sent that the proxy
+discarded, what Blink's command API answered, what blinkpy did on the way. On
+the panel's **Overview** tab, the **Report a problem** card has a **Debug
+logging** switch. **Turn on for 30 minutes** puts the whole proxy, blinkpy and
+every other library included, at DEBUG. It turns itself off when the time is
+up, or with **Turn off**. It is never saved, so a restart goes back to the
+configured level. The environment report says whether it is on.
+
+The lines go to the proxy's own log: the add-on's **Log** tab, or `journalctl`
+or `docker logs` for a standalone proxy. There are many of them, so turn it on,
+reproduce the problem once, and copy the lines from that attempt.
+
+Debug lines are redacted before they are written, by the same rules as the
+environment report: credentials, tokens, URLs, account ids, e-mail addresses
+and long opaque strings are removed. The fields blinkpy logs while building the
+live-view connection's sign-in header are left out entirely. Still, read what
+you paste. INFO lines and above are written as they always were.
+
+The switch needs the proxy's API token, and only Home Assistant administrators
+see it. Home Assistant's own side has its own switch: **Enable debug logging**
+on the integration's page.
+
 ## Home Assistant stopped retrying a camera that never played
 
 Home Assistant retries a failed camera stream for as long as the stream

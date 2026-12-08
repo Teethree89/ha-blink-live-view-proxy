@@ -84,6 +84,7 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(BlinkLiveviewProxyDiagnosticsView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelDiagnosticsView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelReportView(hass))
+    hass.http.register_view(BlinkLiveviewProxyPanelDebugView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelSettingsView(hass))
     hass.http.register_view(BlinkLiveviewProxyControlsView(hass))
     hass.http.register_view(BlinkLiveviewProxyLastLiveviewInfoView(hass))
@@ -3648,6 +3649,72 @@ class BlinkLiveviewProxyPanelReportView(HomeAssistantView):
         return web.json_response(
             {"markdown": environment_report.render(facts)}, headers=AUTH_VIEW_HEADERS
         )
+
+
+class BlinkLiveviewProxyPanelDebugView(HomeAssistantView):
+    """The proxy's time-limited full debug logging, for the panel's switch.
+
+    Admin only. The proxy redacts its debug lines, and turns the switch off by
+    itself when the time is up (debuglog.py).
+    """
+
+    requires_auth = True
+    url = "/api/blink_liveview_proxy/panel/debug"
+    name = "api:blink_liveview_proxy:panel_debug"
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    def _client(self) -> Any:
+        _entry_id, runtime = _runtime_entry(self.hass)
+        return runtime.get("client")
+
+    @staticmethod
+    def _failure(err: Exception) -> web.Response:
+        status = err.status if isinstance(err, ProxyConnectionError) else None
+        if status == 404:
+            message = "This proxy is older than the debug switch. Update the add-on or proxy."
+        elif status == 503:
+            message = "The proxy runs without an API token, and the debug switch needs one."
+        elif isinstance(err, ProxyAuthError):
+            message = "The proxy refused Home Assistant's token."
+        else:
+            message = "Home Assistant could not reach the proxy."
+        return web.json_response(
+            {"supported": status != 404, "message": message},
+            status=502,
+            headers=AUTH_VIEW_HEADERS,
+        )
+
+    @require_admin
+    async def get(self, _request: web.Request) -> web.Response:
+        try:
+            state = await self._client().async_get_debug_logging()
+        except Exception as err:  # noqa: BLE001 - redact all upstream details
+            return self._failure(err)
+        return web.json_response({"supported": True, **state}, headers=AUTH_VIEW_HEADERS)
+
+    @require_admin
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+            return web.json_response(
+                {"message": "Body must be {\"enabled\": true|false, \"minutes\": n}"},
+                status=400,
+                headers=AUTH_VIEW_HEADERS,
+            )
+        try:
+            minutes = int(body.get("minutes") or 30)
+        except (TypeError, ValueError):
+            minutes = 30
+        try:
+            state = await self._client().async_set_debug_logging(body["enabled"], minutes)
+        except Exception as err:  # noqa: BLE001 - redact all upstream details
+            return self._failure(err)
+        return web.json_response({"supported": True, **state}, headers=AUTH_VIEW_HEADERS)
 
 
 class BlinkLiveviewProxyControlsView(HomeAssistantView):

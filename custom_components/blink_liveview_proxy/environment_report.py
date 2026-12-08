@@ -93,6 +93,16 @@ def _local_time(timestamp: float) -> str:
     )
 
 
+def _debug_cell(state: Any) -> str | None:
+    """The proxy's debug switch, for a reader who wonders why the log is long."""
+    if not isinstance(state, dict):
+        return None
+    if not state.get("enabled"):
+        return "off"
+    until = str(state.get("until") or "")
+    return f"on until {until}" if until else "on"
+
+
 def _cell(value: Any) -> str:
     if value is None or value == "":
         return "—"
@@ -168,6 +178,7 @@ def render(facts: dict[str, Any]) -> str:
         ["ffmpeg found", bool(environment.get("ffmpeg")) if environment else None],
         ["Blink sign-in", proxy.get("auth_state")],
         ["Proxy running since", proxy.get("started_at")],
+        ["Proxy debug logging", _debug_cell(proxy.get("debug_logging"))],
     ]
     lines += _table(["", ""], rows) + [""]
 

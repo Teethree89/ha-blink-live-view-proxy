@@ -439,7 +439,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                         "Skipping unsupported IMMI msgtype %d (%d bytes, prefix=%s)",
                         msgtype,
                         len(payload),
-                        payload[:16].hex(),
+                        payload[:16].hex(" "),
                     )
                     continue
 
@@ -448,7 +448,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                         "Skipping video payload missing MPEG-TS sync byte "
                         "(%d bytes, prefix=%s)",
                         len(payload),
-                        payload[:16].hex(),
+                        payload[:16].hex(" "),
                     )
                     continue
 

@@ -47,6 +47,13 @@ and returns the proxy version and install method, its platform, the live-view
 settings, each camera's name, slug, model, type, firmware and push-to-talk
 support, and its recent live-view summaries and warnings, all redacted.
 
+`GET /debug-logging` says whether full debug logging is on, until when, and
+the level the proxy goes back to. It needs the proxy token. `POST
+/debug-logging` with `{"enabled": true, "minutes": 30}` turns it on for 1 to
+120 minutes, and `{"enabled": false}` turns it off. It takes the token only in
+the `Authorization` header, never as `?token=`, and a proxy without a token
+answers 503. See [OPERATIONS.md](OPERATIONS.md#debug-logging).
+
 ## Self-update
 
 - `POST /update`

@@ -198,6 +198,12 @@ def test_render() -> None:
     }
     text = env.render(facts)
     check("| Home Assistant | 2026.12.0 |" in text, "versions are a table")
+    check("| Proxy debug logging | — |" in text, "a proxy older than the debug switch shows a dash")
+    facts["proxy"]["debug_logging"] = {"enabled": False}
+    check("| Proxy debug logging | off |" in env.render(facts), "the debug switch off")
+    facts["proxy"]["debug_logging"] = {"enabled": True, "until": "2026-12-08T10:30:00-06:00"}
+    check("| Proxy debug logging | on until 2026-12-08T10:30:00-06:00 |" in env.render(facts), "and on, with until when")
+    del facts["proxy"]["debug_logging"]
     check("| Font Door | lotus | doorbell | 10.21 | yes | no |" in text, "each camera is a row with model and firmware")
     check("Living \\| Room" in text, "a pipe in a name does not break the table")
     check("liveview_stats: zero" in text and "ptt_disabled_product_types: [xt, white]" in text, "settings read as YAML")

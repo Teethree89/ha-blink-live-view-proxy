@@ -228,6 +228,9 @@ jobs:
       - name: Environment report tests
         run: python tests/test_environment_report.py
 
+      - name: Debug logging switch tests
+        run: python tests/test_debug_logging.py
+
       - name: Live-view audio guard tests
         # Hand-built transport streams, plus the real ffmpeg commands when the
         # runner has an ffmpeg to run them with.
