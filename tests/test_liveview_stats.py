@@ -239,6 +239,7 @@ def test_config() -> None:
     check(read({}) == "zero", "unset is zero")
     check(read({"liveview_stats": "Frames"}) == "frames", "case does not matter")
     check(read({"liveview_stats": "off"}) == "off", "off is read")
+    check(read({"liveview_stats": False}) == "off", "false, which YAML makes of a bare off, is off")
     check(read({"liveview_stats": "sometimes"}) == "zero", "a value it does not know falls back to zero")
 
 

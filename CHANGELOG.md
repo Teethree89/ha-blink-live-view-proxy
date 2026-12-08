@@ -9,6 +9,22 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.5.1] — 2026-12-08
+
+Write `liveview_stats: "off"` with quotes. The proxy and the add-on changed;
+the integration version moves only to stay aligned. Updating is only needed
+to use `off` from a standalone proxy's `config.json`.
+
+### Fixed
+
+- **`liveview_stats: off` was rejected by the add-on**
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  YAML reads a bare `off` as false, so the add-on's Configuration refused it.
+  The add-on's checks run before the proxy sees the option, so the value has to
+  be quoted: `liveview_stats: "off"`. The 1.5.0 notes and the docs showed it
+  unquoted, and now quote it. A standalone proxy given `false` in
+  `config.json` used to fall back to `zero`. It now reads `false` as `off`.
+
 ## [1.5.0] — 2026-12-08
 
 Stop Home Assistant retrying a camera that never played, add a switch for the
