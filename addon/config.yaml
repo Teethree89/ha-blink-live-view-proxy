@@ -70,6 +70,7 @@ schema:
   # plays: "zero" (BlinkPy's all-zero report, the default), "frames" (the video
   # frames that arrived) or "off" (no report). An experiment for a camera that
   # starts and then trickles (#97). Optional and absent from `options:`.
+  # Write "off" quoted: YAML reads a bare off as false, which this rejects.
   liveview_stats: list(zero|frames|off)?
 ports:
   8088/tcp: null

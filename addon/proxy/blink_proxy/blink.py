@@ -64,8 +64,14 @@ SESSION_EXTRA = {SESSION_MARK: True}
 
 
 def liveview_stats_from_config(config: dict[str, Any]) -> str:
-    """The liveview_stats mode to use; anything unrecognised means "zero"."""
-    mode = str(config.get("liveview_stats") or "zero").strip().casefold()
+    """The liveview_stats mode to use; anything unrecognised means "zero".
+
+    YAML 1.1 reads a bare `off` as false, so false means "off" too.
+    """
+    value = config.get("liveview_stats")
+    if value is False:
+        return "off"
+    mode = str(value or "zero").strip().casefold()
     if mode not in LIVEVIEW_STATS_MODES:
         LOGGER.warning(
             "liveview_stats is %r, which is not one of %s; using \"zero\"",

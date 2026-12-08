@@ -346,8 +346,9 @@ the frames, for example `… 125020 bytes came in all (41 video frames;
 liveview_stats: frames)`, so attempts in different modes can be told apart.
 
 On the add-on it is optional and not shown by default. Add
-`liveview_stats: frames` (or `off`) in the add-on's Configuration, "Edit in
-YAML", and restart the add-on. Remove the line to go back to the default. The
+`liveview_stats: frames` (or `liveview_stats: "off"`) in the add-on's
+Configuration, "Edit in YAML", and restart the add-on. Quote `"off"`: YAML
+reads a bare `off` as false, and the add-on rejects it. Remove the line to go back to the default. The
 `probe` command takes `--liveview-stats` to try a mode without changing the
 config.
 
