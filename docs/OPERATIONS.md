@@ -150,6 +150,22 @@ select by hand, and the panel's **Show report** has the full text.
 [#80]: https://github.com/Teethree89/ha-blink-live-view-proxy/issues/80
 [#91]: https://github.com/Teethree89/ha-blink-live-view-proxy/issues/91
 
+## Home Assistant stopped retrying a camera that never played
+
+Home Assistant retries a failed camera stream for as long as the stream
+exists, waiting 10 s longer between attempts each time. Only an idle timer
+ends the stream, and Home Assistant starts that timer when the first video
+segment arrives or a player asks for one. A camera that fails before its
+first segment starts neither, so one live view that never played used to
+leave Home Assistant waking the camera in the background until Core restarted
+([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+
+The integration now starts that timer itself when the stream fails. Such a
+stream ends a minute later unless a player is still requesting it, and Home
+Assistant logs `Home Assistant's stream for camera.… failed before any video
+arrived; it stops retrying in a minute unless someone is watching`. A stream
+with **Preload stream** turned on keeps retrying, as Home Assistant intends.
+
 ## The watchdog
 
 The optional systemd watchdog (see [INSTALL.md](INSTALL.md)) greps the journal
