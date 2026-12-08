@@ -19,7 +19,7 @@ from typing import Any
 
 from aiohttp import web
 
-from . import selfupdate
+from . import report, selfupdate
 from .auth import (
     check_auth_control_authorized,
     check_authorized,
@@ -301,6 +301,32 @@ async def status_handler(request: web.Request) -> web.Response:
                 else {}
             ),
         }
+    )
+
+async def report_handler(request: web.Request) -> web.Response:
+    """The proxy's half of the dashboard's environment report.
+
+    Token-authenticated, and redacted: no credentials, serials, account ids or
+    URLs. See report.py.
+    """
+    check_authorized(request)
+    config = request.app["config"]
+    recent = report.recent_log()
+    started = datetime.datetime.fromtimestamp(PROCESS_STARTED_AT).astimezone()
+    return web.json_response(
+        {
+            "version": PROXY_VERSION,
+            "install_method": selfupdate.detect_method(),
+            "started_at": started.isoformat(timespec="seconds"),
+            "platform": report.platform_summary(),
+            "environment": _environment(config),
+            "auth_state": request.app["auth_controller"].state,
+            "settings": report.settings_summary(config),
+            "cameras": report.camera_rows(request.app.get("client")),
+            "sessions": list(recent.sessions) if recent else [],
+            "problems": list(recent.problems) if recent else [],
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 async def update_handler(request: web.Request) -> web.Response:
@@ -1108,6 +1134,7 @@ async def make_app(
     )
     proxy_token = os.getenv(config["proxy_token_env"], config.get("proxy_token", ""))
 
+    report.install_recent_log()
     app = web.Application(client_max_size=4096)
     app["client"] = None
     app["broker"] = broker
@@ -1157,6 +1184,7 @@ async def make_app(
     app.router.add_get("/", index_handler)
     app.router.add_get("/health", health_handler)
     app.router.add_get("/status", status_handler)
+    app.router.add_get("/report", report_handler)
     app.router.add_get("/auth/status", auth_status_handler)
     app.router.add_post("/auth/login", auth_login_handler)
     app.router.add_post("/auth/pin", auth_pin_handler)

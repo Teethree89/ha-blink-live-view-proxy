@@ -35,6 +35,10 @@ class BlinkProxyAuthPanel extends HTMLElement {
     this._resetOpen = false;
     this._busy = false;
     this._yaml = "";
+    // The environment report: fetched on demand, shown so it can be read
+    // before it is pasted anywhere public.
+    this._report = "";
+    this._reportBusy = false;
     this._yamlFormat = "dashboard";
     this._yamlCamera = "";
     this._timer = null;
@@ -353,6 +357,34 @@ class BlinkProxyAuthPanel extends HTMLElement {
       ? "YAML copied to the clipboard."
       : "Clipboard access was denied. Select the YAML and copy it manually.";
     this._render();
+  }
+
+  async _copyReport() {
+    this._reportBusy = true;
+    this._render();
+    try {
+      const result = await this._panelApi("GET", `/report?secure_context=${window.isSecureContext ? "1" : "0"}`);
+      this._report = result.markdown || "";
+      this._notice = (await this._copyText(this._report))
+        ? "Environment report copied. Paste it into your GitHub issue."
+        : "Could not copy. Select the report below and copy it by hand.";
+    } catch (_error) {
+      this._notice = "Home Assistant could not build the environment report.";
+    } finally {
+      this._reportBusy = false;
+      this._render();
+    }
+  }
+
+  _reportHtml() {
+    const issues = "https://github.com/Teethree89/ha-blink-live-view-proxy/issues/new?template=bug_report.yml";
+    return `<ha-card class="report">
+        <h2>Report a problem</h2>
+        <p class="muted">The environment report lists your Home Assistant and proxy versions, the platform each runs on, every camera's model and firmware, the proxy settings that change live view, and recent live views, warnings and errors. Account details, serial numbers, addresses and tokens are left out. Read it before you paste it.</p>
+        <button type="button" id="copy-report" ${this._reportBusy ? "disabled" : ""}>${this._reportBusy ? "Building report…" : "Copy environment report"}</button>
+        <button type="button" class="secondary" id="open-issue" data-url="${issues}">Open a GitHub issue</button>
+        ${this._report ? `<textarea readonly spellcheck="false" aria-label="Environment report">${this._escape(this._report)}</textarea>` : ""}
+      </ha-card>`;
   }
 
   // navigator.clipboard only exists on an HTTPS page, and plenty of installs
@@ -755,7 +787,8 @@ class BlinkProxyAuthPanel extends HTMLElement {
       </ha-card>
       ${this._liveViewSettingsHtml()}
       ${this._updateBannerHtml()}
-      ${this._prerequisitesHtml()}`;
+      ${this._prerequisitesHtml()}
+      ${this._reportHtml()}`;
   }
 
   _warmUpOn() {
@@ -882,6 +915,8 @@ class BlinkProxyAuthPanel extends HTMLElement {
       this._resetOpen,
       this._busy,
       this._yaml,
+      this._report,
+      this._reportBusy,
       this._yamlFormat,
       this._yamlCamera,
       this._diag,
@@ -942,6 +977,8 @@ class BlinkProxyAuthPanel extends HTMLElement {
     this.shadowRoot.getElementById("yaml-camera")?.addEventListener("change", (event) => { this._yamlCamera = event.target.value; this._yaml = ""; this._render(); });
     this.shadowRoot.getElementById("generate-yaml")?.addEventListener("click", () => this._loadYaml());
     this.shadowRoot.getElementById("copy-yaml")?.addEventListener("click", () => this._copyYaml());
+    this.shadowRoot.getElementById("copy-report")?.addEventListener("click", () => this._copyReport());
+    this.shadowRoot.getElementById("open-issue")?.addEventListener("click", (event) => window.open(event.currentTarget.dataset.url, "_blank", "noopener"));
     this.shadowRoot.getElementById("back")?.addEventListener("click", () => this._back());
     // Offered, never automatic: a proxy update needs no reload - the panel
     // repaints from its own poll - and reloading on its own would also hide a

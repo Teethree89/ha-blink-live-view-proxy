@@ -1044,6 +1044,20 @@ def test_addon_reaches_the_options_that_matter() -> None:
         "send_liveview_token: true reaches the proxy as true",
     )
 
+    # liveview_stats is the same kind of switch with three values (#97).
+    check(
+        config["schema"].get("liveview_stats") == "list(zero|frames|off)?",
+        "liveview_stats is an optional add-on choice of zero, frames or off",
+    )
+    check("liveview_stats" not in config["options"], "liveview_stats is not written into a new install")
+    check('"liveview_stats"' in defaults, "liveview_stats is a key the proxy actually reads")
+    check("liveview_stats" not in generated(base), "unset, liveview_stats is left out")
+    for mode in ("zero", "frames", "off"):
+        check(
+            generated({**base, "liveview_stats": mode}).get("liveview_stats") == mode,
+            f"liveview_stats: {mode} reaches the proxy",
+        )
+
 
 def test_a_tag_cannot_ship_the_wrong_version() -> None:
     print("\nthe tag and the build agree, or nothing publishes")

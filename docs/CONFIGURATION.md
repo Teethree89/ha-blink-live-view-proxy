@@ -322,6 +322,35 @@ the add-on log shows as a `Blink reset the live-view connection …` line with
 only a few kilobytes per second
 ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
 
+### `liveview_stats`
+
+While a live view plays, the proxy sends Blink a keep-alive every ten seconds
+and a latency-stats report every second, as BlinkPy does. BlinkPy fills that
+report with zeros, which tells the camera that none of the frames it sent were
+shown. Most cameras ignore it. `liveview_stats` sets what the report says:
+
+| Value | Report sent |
+| --- | --- |
+| `zero` (default) | All zeros, as BlinkPy and every earlier release send it. |
+| `frames` | The video frames that arrived in the last second, as presented, none dropped. |
+| `off` | No report. The keep-alive still goes. |
+
+Blink does not document this report, and `frames` is a best guess at what its
+app sends. The option is there to test one idea: that a camera which starts
+and then sends only a few kilobytes per second is slowing down because of the
+zeros. If `frames` or `off` makes such a camera play, please say so on
+[#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97).
+
+When it is not `zero`, the session line in the log names the mode and counts
+the frames, for example `… 125020 bytes came in all (41 video frames;
+liveview_stats: frames)`, so attempts in different modes can be told apart.
+
+On the add-on it is optional and not shown by default. Add
+`liveview_stats: frames` (or `off`) in the add-on's Configuration, "Edit in
+YAML", and restart the add-on. Remove the line to go back to the default. The
+`probe` command takes `--liveview-stats` to try a mode without changing the
+config.
+
 ## Push-to-Talk
 
 **This is the one feature that needs an HTTPS address.** Browsers only expose

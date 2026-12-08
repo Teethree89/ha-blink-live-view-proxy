@@ -12,13 +12,36 @@ LOGGER_NAME = "blink_liveview_proxy"
 # proxy is old enough to be missing routes it needs. Kept in step with
 # manifest.json and addon/config.yaml by a test, because a version that lies is
 # worse than no version at all.
-PROXY_VERSION = "1.4.5"
+PROXY_VERSION = "1.5.0"
 
 IMMI_HEADER_BYTES = 9
 
 MAX_IMMI_PAYLOAD_BYTES = 1024 * 1024
 
 IMMI_DATA_FLAG_AUDIO = 0x05
+
+# What the client sends Blink while it watches, from BlinkPy's send(): a
+# keep-alive (msgtype 0x0A, a rising sequence, no payload) every ten seconds and
+# a latency-stats report (msgtype 0x12, sequence fixed at 1000, 24 bytes) every
+# second. BlinkPy fills every field of the report with zero, so it tells the
+# camera that nothing it sent was ever shown.
+IMMI_DATA_FLAG_KEEPALIVE = 0x0A
+
+IMMI_DATA_FLAG_LATENCY_STATS = 0x12
+
+IMMI_LATENCY_STATS_SEQUENCE = 1000
+
+IMMI_KEEPALIVE_EVERY_SECONDS = 10
+
+# What the latency-stats report says, set by liveview_stats (#97):
+#   "zero"    BlinkPy's report, all zeros. What every release so far has sent.
+#   "frames"  the video frames that arrived in the last second, as presented
+#             and none dropped, with zero latency.
+#   "off"     no report at all; the keep-alive still goes.
+# Nothing here is documented by Blink. "frames" is a guess at what the app
+# reports, to see whether a camera that slows to a trickle is reacting to the
+# zeros.
+LIVEVIEW_STATS_MODES = ("zero", "frames", "off")
 
 IMMI_DATA_FLAG_AUDIO_CONFIG = 0x0C
 
@@ -137,5 +160,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ptt_disabled_product_types": ["xt", "white"],
     "prefer_v6_liveview": True,
     "send_liveview_token": True,
+    "liveview_stats": "zero",
     "cameras": {},
 }

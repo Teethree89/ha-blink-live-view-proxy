@@ -44,6 +44,7 @@ from blink_proxy.routes import (  # noqa: E402
     devices_handler,
     health_handler,
     motion_detection_handler,
+    report_handler,
     snapshot_handler,
     snapshot_refresh_handler,
     status_handler,
@@ -125,6 +126,7 @@ class FakeProxy:
         app.router.add_get("/health", health_handler)
         app.router.add_get("/auth/status", auth_status_handler)
         app.router.add_get("/status", status_handler)
+        app.router.add_get("/report", report_handler)
         app.router.add_get("/cameras", cameras_handler)
         app.router.add_get("/devices", devices_handler)
         app.router.add_get("/cameras/{slug}/snapshot.jpg", snapshot_handler)

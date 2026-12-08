@@ -90,6 +90,8 @@ async def command_probe(args: argparse.Namespace) -> int:
         config["send_liveview_token"] = True
     elif args.liveview_token == "off":
         config["send_liveview_token"] = False
+    if args.liveview_stats != "config":
+        config["liveview_stats"] = args.liveview_stats
     client = BlinkClient(config, base, args.pin)
     bytes_seen = 0
     packets_seen = 0
@@ -247,6 +249,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("config", "on", "off"),
         default="config",
         help="Override whether the IMMI auth header includes liveview_token",
+    )
+    probe.add_argument(
+        "--liveview-stats",
+        choices=("config", "zero", "frames", "off"),
+        default="config",
+        help="Override what the once-a-second latency-stats report says (#97)",
     )
     probe.set_defaults(func=command_probe)
 

@@ -83,6 +83,7 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(BlinkLiveviewProxyStopView(hass))
     hass.http.register_view(BlinkLiveviewProxyDiagnosticsView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelDiagnosticsView(hass))
+    hass.http.register_view(BlinkLiveviewProxyPanelReportView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelSettingsView(hass))
     hass.http.register_view(BlinkLiveviewProxyControlsView(hass))
     hass.http.register_view(BlinkLiveviewProxyLastLiveviewInfoView(hass))
@@ -3607,6 +3608,46 @@ class BlinkLiveviewProxyPanelDiagnosticsView(HomeAssistantView):
         _trace(self.hass).forget(slug)
         _save_report_log(log, store)
         return web.json_response({"cleared": cleared}, headers=AUTH_VIEW_HEADERS)
+
+
+class BlinkLiveviewProxyPanelReportView(HomeAssistantView):
+    """The environment report, for pasting into a bug report.
+
+    Markdown, redacted for a public issue. See environment_report.py.
+    """
+
+    requires_auth = True
+    url = "/api/blink_liveview_proxy/panel/report"
+    name = "api:blink_liveview_proxy:panel_report"
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    @require_admin
+    async def get(self, request: web.Request) -> web.Response:
+        from . import environment_report
+
+        reported = request.query.get("secure_context")
+        secure_context = None if reported not in ("0", "1") else reported == "1"
+        payload = await _panel_payload(self.hass, secure_context)
+        client = None
+        with contextlib.suppress(web.HTTPServiceUnavailable):
+            _entry_id, runtime = _runtime_entry(self.hass)
+            client = runtime.get("client")
+        live_entities = {
+            str(camera.get("slug") or ""): str(camera.get("live_entity_id") or "")
+            for camera in payload.get("cameras") or []
+        }
+        facts = await environment_report.async_gather(
+            self.hass,
+            client,
+            str((payload.get("versions") or {}).get("integration") or ""),
+            (payload.get("prerequisites") or {}).get("checks") or [],
+            live_entities,
+        )
+        return web.json_response(
+            {"markdown": environment_report.render(facts)}, headers=AUTH_VIEW_HEADERS
+        )
 
 
 class BlinkLiveviewProxyControlsView(HomeAssistantView):

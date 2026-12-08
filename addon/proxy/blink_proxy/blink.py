@@ -31,22 +31,61 @@ from .constants import (
     IMMI_DATA_FLAG_AUDIO,
     IMMI_DATA_FLAG_AUDIO_CONFIG,
     IMMI_DATA_FLAG_INLINE_LV_CMD,
+    IMMI_DATA_FLAG_KEEPALIVE,
+    IMMI_DATA_FLAG_LATENCY_STATS,
     IMMI_DATA_FLAG_SESSION_LV_CMD,
     IMMI_HEADER_BYTES,
+    IMMI_KEEPALIVE_EVERY_SECONDS,
+    IMMI_LATENCY_STATS_SEQUENCE,
     LIVEVIEW_ACCESSORY_LIGHTS_OFF,
     LIVEVIEW_ACCESSORY_LIGHTS_ON,
     LIVEVIEW_INLINE_COMMAND_LIGHTS_OFF,
     LIVEVIEW_INLINE_COMMAND_LIGHTS_ON,
     LIVEVIEW_SESSION_COMMAND_START_AUDIO,
     LIVEVIEW_SESSION_COMMAND_STOP_AUDIO,
+    LIVEVIEW_STATS_MODES,
     LOGGER_NAME,
     MAX_IMMI_PAYLOAD_BYTES,
 )
+from .report import SESSION_MARK
 from .rtsp import BlinkRtspLiveStream
-from .tsguard import DEFAULT_AUDIO_WAIT_SECONDS, AudioGuard, audio_wait_from_config
+from .tsguard import (
+    DEFAULT_AUDIO_WAIT_SECONDS,
+    AudioGuard,
+    VideoFrameCounter,
+    audio_wait_from_config,
+)
 from .util import normalize_slug, redact_liveview_response
 
 LOGGER = logging.getLogger(LOGGER_NAME)
+
+# Marks a live view's one-line summary for the environment report (report.py).
+SESSION_EXTRA = {SESSION_MARK: True}
+
+
+def liveview_stats_from_config(config: dict[str, Any]) -> str:
+    """The liveview_stats mode to use; anything unrecognised means "zero"."""
+    mode = str(config.get("liveview_stats") or "zero").strip().casefold()
+    if mode not in LIVEVIEW_STATS_MODES:
+        LOGGER.warning(
+            "liveview_stats is %r, which is not one of %s; using \"zero\"",
+            config.get("liveview_stats"),
+            ", ".join(LIVEVIEW_STATS_MODES),
+        )
+        return "zero"
+    return mode
+
+
+def latency_stats_payload(video_frames: int) -> bytes:
+    """The 24-byte body of a latency-stats report.
+
+    Audio average and maximum latency (4 bytes each), audio frames presented
+    and dropped (2 each), then the same four fields for video. Only video
+    frames presented is ever filled in.
+    """
+    payload = bytearray(24)
+    payload[20:22] = min(max(video_frames, 0), 0xFFFF).to_bytes(2, "big")
+    return bytes(payload)
 
 def plan_2fa_code(
     pin: str | None, env_value: str, *, interactive: bool
@@ -147,8 +186,11 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
         response: dict[str, Any],
         send_token: bool,
         audio_wait_seconds: float = DEFAULT_AUDIO_WAIT_SECONDS,
+        stats_mode: str = "zero",
     ):
         super().__init__(camera, response)
+        self.stats_mode = stats_mode if stats_mode in LIVEVIEW_STATS_MODES else "zero"
+        self._frame_counter = VideoFrameCounter()
         self.liveview_token = response.get("liveview_token", "") if send_token else ""
         self._write_lock = asyncio.Lock()
         # Every consumer of this stream, from the browser's player to ffmpeg,
@@ -180,12 +222,24 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             return "before it opened"
         elapsed = time.monotonic() - self._opened_at
         if self._first_video_at is None:
-            return f"{elapsed:.1f}s after it opened, before any video arrived"
+            summary = f"{elapsed:.1f}s after it opened, before any video arrived"
+            if self.stats_mode != "zero":
+                # A failed experiment has to say which one it was too (#97).
+                summary += f" (liveview_stats: {self.stats_mode})"
+            return summary
         first = self._first_video_at - self._opened_at
-        return (
+        summary = (
             f"{elapsed:.1f}s after it opened; the first video arrived "
             f"{first:.1f}s in and {self._video_bytes} bytes came in all"
         )
+        if self.stats_mode != "zero":
+            # Only when changed, so a default line reads as it always has, and
+            # an experiment's line says which experiment it was (#97).
+            summary += (
+                f" ({self._frame_counter.frames} video frames; "
+                f"liveview_stats: {self.stats_mode})"
+            )
+        return summary
 
     async def auth(self) -> None:
         self._opened_at = time.monotonic()
@@ -233,6 +287,42 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             if payload:
                 self.target_writer.write(payload)
             await self.target_writer.drain()
+
+    async def send(self) -> None:
+        """Keep the session alive and report how playback is going.
+
+        BlinkPy's loop, with two changes: its writes go through the same lock as
+        push-to-talk's, which BlinkPy's did not, and what the latency-stats
+        report says is set by liveview_stats (see constants.py).
+        """
+        sequence = 0
+        tick = 0
+        reported_frames = 0
+        try:
+            while self.target_writer is not None and not self.target_writer.is_closing():
+                if tick % IMMI_KEEPALIVE_EVERY_SECONDS == 0:
+                    sequence += 1
+                    await self.write_immi_frame(IMMI_DATA_FLAG_KEEPALIVE, sequence)
+                if self.stats_mode != "off":
+                    frames = 0
+                    if self.stats_mode == "frames":
+                        frames = self._frame_counter.frames - reported_frames
+                        reported_frames = self._frame_counter.frames
+                    await self.write_immi_frame(
+                        IMMI_DATA_FLAG_LATENCY_STATS,
+                        IMMI_LATENCY_STATS_SEQUENCE,
+                        latency_stats_payload(frames),
+                    )
+                tick += 1
+                await asyncio.sleep(1)
+        except (ConnectionResetError, BrokenPipeError, RuntimeError):
+            # The connection went; recv() says so, with the session summary.
+            LOGGER.debug("Stopped sending keep-alives: the connection is gone")
+        except Exception:
+            LOGGER.exception("Error while sending keep-alive or latency stats")
+        finally:
+            if self.target_reader is not None:
+                self.target_reader.feed_eof()
 
     async def send_session_command(self, command: int) -> None:
         """Send a Walnut live-view session command."""
@@ -359,6 +449,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 if self._first_video_at is None:
                     self._first_video_at = time.monotonic()
                 self._video_bytes += len(payload)
+                self._frame_counter.push(payload)
 
                 # Nothing comes back while the guard is still finding out
                 # whether the audio the camera announced is coming.
@@ -371,7 +462,12 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
 
                 await asyncio.sleep(0)
             # Either end may have closed it: Blink, or this side tearing down.
-            LOGGER.info("The live view for %s ended %s", self._label, self._session_summary())
+            LOGGER.info(
+                "The live view for %s ended %s",
+                self._label,
+                self._session_summary(),
+                extra=SESSION_EXTRA,
+            )
         except asyncio.CancelledError:
             # The usual ending: the viewer closed the player and the proxy
             # tore the session down. CancelledError is not an Exception, so
@@ -381,6 +477,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 "The live view for %s was closed by the proxy %s",
                 self._label,
                 self._session_summary(),
+                extra=SESSION_EXTRA,
             )
             raise
         except (ConnectionResetError, BrokenPipeError):
@@ -392,6 +489,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 "camera ended this session; the proxy did not.",
                 self._label,
                 self._session_summary(),
+                extra=SESSION_EXTRA,
             )
         except ssl.SSLError as err:
             if err.reason != "APPLICATION_DATA_AFTER_CLOSE_NOTIFY":
@@ -445,6 +543,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                         self._label,
                         str(status).rstrip(": "),
                         self._session_summary(),
+                        extra=SESSION_EXTRA,
                     )
                     break
                 finished = False
@@ -874,6 +973,7 @@ class BlinkStreamBroker:
             response,
             send_token=bool(self.client.config.get("send_liveview_token", False)),
             audio_wait_seconds=audio_wait_from_config(self.client.config),
+            stats_mode=liveview_stats_from_config(self.client.config),
         )
         await stream.start(host="127.0.0.1", port=None)
         feed_task = asyncio.create_task(stream.feed(), name=f"blink-feed-{slug}")

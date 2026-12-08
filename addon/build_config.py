@@ -49,5 +49,8 @@ for key in ("hls_keyframe_segments", "send_liveview_token"):
     if isinstance(options.get(key), bool):
         config[key] = options[key]
 
+if options.get("liveview_stats") in ("zero", "frames", "off"):
+    config["liveview_stats"] = options["liveview_stats"]
+
 json.dump(config, sys.stdout, indent=2)
 print()

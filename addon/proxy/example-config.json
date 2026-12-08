@@ -31,6 +31,7 @@
   ],
   "prefer_v6_liveview": true,
   "send_liveview_token": true,
+  "liveview_stats": "zero",
   "cameras": {
     "front_door": {
       "entity_id": "camera.front_door",

@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.components.camera import Camera, CameraEntityFeature, async_get_image
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -156,6 +156,51 @@ class BlinkLiveviewProxyCamera(
     async def stream_source(self) -> str | None:
         """Return the HLS stream URL for HA's stream component."""
         return self._client.stream_url(self._camera)
+
+    async def async_create_stream(self) -> Any:
+        """Home Assistant's stream, made to give up on a camera that never plays."""
+        stream = await super().async_create_stream()
+        if stream is not None and getattr(stream, "_blink_retry_guard", None) is not self:
+            stream._blink_retry_guard = self
+            stream.set_update_callback(lambda: self._stream_state_changed(stream))
+        return stream
+
+    @callback
+    def _stream_state_changed(self, stream: Any) -> None:
+        """Let a stream that failed before its first segment time out (#97).
+
+        Home Assistant's stream worker retries a failed stream for as long as
+        the stream exists, 10 s longer between tries each time, and only its
+        outputs' idle timers end it. Those timers are armed by the first
+        segment, or by a request for one. A camera that fails before its first
+        segment arms neither, so one live view that never played left Home
+        Assistant waking the camera for two days, until Core restarted.
+
+        When the worker reports the stream unavailable, every output's timer is
+        armed. A timer already running is left as it is, and a stream that ever
+        produced a segment had its timer armed by it, so only a stream that
+        never played is affected: it ends after the output's start-up timeout
+        (60 s) unless a viewer asks for a segment in the meantime. Preloaded
+        streams keep retrying, as Home Assistant means them to.
+        """
+        self.async_write_ha_state()
+        if stream.available:
+            return
+        settings = getattr(stream, "dynamic_stream_settings", None)
+        if getattr(settings, "preload_stream", False):
+            return
+        armed = False
+        for output in stream.outputs().values():
+            timer = getattr(output, "idle_timer", None)
+            if timer is not None and getattr(timer, "_unsub", None) is None and not timer.idle:
+                timer.start()
+                armed = True
+        if armed:
+            LOGGER.warning(
+                "Home Assistant's stream for %s failed before any video arrived; "
+                "it stops retrying in a minute unless someone is watching",
+                self.entity_id,
+            )
 
     async def _async_get_supported_webrtc_provider(self, _fn: Any) -> None:
         """Keep this proxy camera on HLS instead of go2rtc/WebRTC."""

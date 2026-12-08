@@ -60,6 +60,9 @@ TABLE_ID_PMT = 0x02
 # it is audio only with a descriptor, and the guard must not guess.
 AUDIO_STREAM_TYPES = frozenset({0x03, 0x04, 0x0F, 0x11, 0x81, 0x87})
 
+# Video stream types, for counting frames: MPEG-2, H.264 and H.265.
+VIDEO_STREAM_TYPES = frozenset({0x02, 0x1B, 0x24})
+
 # Healthy Blink streams carry audio from the first packets: ffmpeg's half second
 # of analysis (ffmpeg_analyzeduration) already depends on it. Two seconds is four
 # times that, and is the longest a camera with no audio can delay its own video.
@@ -157,6 +160,14 @@ class Pmt:
     program_info_end: int
     # (stream_type, elementary_PID, the whole entry including its descriptors)
     streams: tuple[tuple[int, int, bytes], ...]
+
+    @property
+    def video_pids(self) -> set[int]:
+        return {
+            pid
+            for stream_type, pid, _entry in self.streams
+            if stream_type in VIDEO_STREAM_TYPES
+        }
 
     @property
     def audio_pids(self) -> dict[int, int]:
@@ -362,3 +373,39 @@ class AudioGuard:
             out += packet
         self._carry = bytearray(buffer[position:])
         return bytes(out)
+
+
+class VideoFrameCounter:
+    """Count the video frames in a live TS stream as it passes.
+
+    A frame is a PES packet starting on a video PID, which on Blink's cameras is
+    one access unit. Chunks need not end on a packet boundary.
+    """
+
+    def __init__(self) -> None:
+        self.frames = 0
+        self._carry = bytearray()
+        self._pmt_pid: int | None = None
+        self._video_pids: set[int] = set()
+
+    def push(self, data: bytes) -> None:
+        buffer = self._carry + data
+        position = 0
+        while len(buffer) - position >= TS_PACKET_BYTES:
+            if buffer[position] != SYNC_BYTE:
+                position += 1
+                continue
+            packet = buffer[position : position + TS_PACKET_BYTES]
+            position += TS_PACKET_BYTES
+            if not packet[1] & 0x40:
+                continue
+            pid = _packet_pid(packet)
+            if pid in self._video_pids:
+                self.frames += 1
+            elif pid == PAT_PID and self._pmt_pid is None:
+                self._pmt_pid = parse_pat(_payload_of(packet))
+            elif pid == self._pmt_pid:
+                pmt = parse_pmt(_payload_of(packet))
+                if pmt is not None:
+                    self._video_pids = pmt.video_pids
+        self._carry = bytearray(buffer[position:])

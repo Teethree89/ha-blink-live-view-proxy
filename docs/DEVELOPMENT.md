@@ -116,6 +116,51 @@ rate-limited within minutes and would text the account owner each time. The
 dashboard generator's `--demo` mode exists partly so its output can be tested
 without a proxy.
 
+## End to end, against real Home Assistant
+
+`scripts/e2e-local.py` runs what the tests above cannot: a real Home Assistant
+with a real stream worker, a real browser, and, when asked, Blink itself. It
+is not in CI; run it before a release that touches live view, the panel or
+the environment report.
+
+```bash
+.venv/bin/python scripts/e2e-local.py                    # stream + panel, ~4 min
+.venv/bin/python scripts/e2e-local.py --stages blink \
+    --blink-config /path/to/config.json --camera front_door
+```
+
+- **stream** opens a camera whose stream never produces a frame and checks that
+  Home Assistant stops retrying it within about a minute (#97). Without the
+  guard in `camera.py` it retries at 63, 104 and 155 s and this stage fails.
+- **panel** opens the sidebar panel in headless Chromium, presses **Copy
+  environment report**, and checks the page, the clipboard and the browser
+  console. It fails on any script error, including a failed websocket command,
+  and names the command.
+- **blink** probes a real camera once per `liveview_stats` mode, using a proxy
+  config and auth file that are already signed in. It talks to Blink.
+  It waits `--pause` seconds (30 by default) between probes, because Blink can
+  refuse a session asked for straight after the last. `--modes off` retries one
+  mode on its own. Stop any proxy using the same auth file first: the refresh
+  token rotates, and two processes sharing it can sign the proxy out.
+
+The first two need no Blink account: Home Assistant talks to the proxy's real
+routes over a fake blinkpy session. They need a Home Assistant environment
+with PyAV, the frontend, and the requirements of the integrations onboarding
+sets up. For the 2026.11.1 environment in `.runtime/release-ha`:
+
+```bash
+uv pip install --python .runtime/release-ha/bin/python \
+    av==19.0.0 home-assistant-frontend==20261028.5 \
+    PyMetno==0.13.0 gTTS==2.5.4 mutagen==1.48.1 gazetteer-matcher==1.1.0 \
+    ha-ffmpeg==3.2.2 hassil==3.12.1 home-assistant-intents==2026.10.27 \
+    infrared-protocols==10.5.0 rf-protocols==4.3.0 radios==2.0.1 \
+    pymicro-vad==1.0.1 pyspeex-noise==1.0.2
+```
+
+A missing one shows up as the panel never loading (the frontend waits on
+service descriptions that integration breaks). `--keep` keeps Home
+Assistant's config folder, with its log, screenshots and the report.
+
 ## Cutting a release
 
 The version lives in **three** places and they have to move together. Miss one

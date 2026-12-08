@@ -3,7 +3,7 @@ description: >-
   Unofficial local live-view proxy and clip archive for Blink cameras. Not
   affiliated with, endorsed by, or supported by Amazon or Blink.
   Install the matching integration via Marketplace/HACS (or from custom_components/ in this repo).
-version: "1.4.5"
+version: "1.5.0"
 slug: "blink_liveview_proxy"
 init: false
 # armhf and armv7 are deliberately absent: Supervisor deprecated both, and
@@ -66,6 +66,11 @@ schema:
   # streams far below its normal rate could not be tried without it (#97).
   # Optional and absent from `options:`, like the one above.
   send_liveview_token: bool?
+  # What the once-a-second latency-stats report tells Blink while a live view
+  # plays: "zero" (BlinkPy's all-zero report, the default), "frames" (the video
+  # frames that arrived) or "off" (no report). An experiment for a camera that
+  # starts and then trickles (#97). Optional and absent from `options:`.
+  liveview_stats: list(zero|frames|off)?
 ports:
   8088/tcp: null
 ports_description:

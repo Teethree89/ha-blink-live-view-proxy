@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Known limitations
+    url: https://github.com/Teethree89/ha-blink-live-view-proxy/blob/main/docs/KNOWN_LIMITATIONS.md
+    about: Behaviour that comes from Blink or Home Assistant rather than this project.
+  - name: Security issue
+    url: https://github.com/Teethree89/ha-blink-live-view-proxy/blob/main/SECURITY.md
+    about: Please report security problems privately, as described here.
