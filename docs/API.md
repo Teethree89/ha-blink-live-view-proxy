@@ -41,6 +41,12 @@ Treat `ready` and `cameras_discovered` as the liveness signals. What matters
 is not whether the token has expired but whether a *refresh* can still
 succeed — a different question, and the one worth alerting on.
 
+`GET /report` is the proxy's half of the dashboard's environment report (see
+[OPERATIONS.md](OPERATIONS.md#environment-report)). It needs the proxy token
+and returns the proxy version and install method, its platform, the live-view
+settings, each camera's name, slug, model, type, firmware and push-to-talk
+support, and its recent live-view summaries and warnings, all redacted.
+
 ## Self-update
 
 - `POST /update`

@@ -1,0 +1,100 @@
+name: Bug report
+description: Live view, sign-in, entities or the dashboard not working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The quickest way to a fix is the **environment report**: in Home Assistant open the **Blink Live View Proxy** sidebar panel, and on the **Overview** tab click **Copy environment report**. It lists versions, platform, every camera's model and firmware, the proxy's live-view settings, and recent live views and errors. Account details, serial numbers, addresses and tokens are left out, but please read it before pasting.
+
+        An older proxy (before 1.4.6) has no report. In that case, fill in the fields below by hand.
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead. Include any error code the player showed (for example E-008).
+      placeholder: |
+        I opened the Front Door camera from the dashboard. The player stayed on "Waiting for Blink video" and then showed E-008.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment_report
+    attributes:
+      label: Environment report
+      description: Paste the report from the panel's Overview tab here. It is already formatted for GitHub.
+      placeholder: Paste the environment report here.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How the proxy is installed
+      options:
+        - Home Assistant add-on (app)
+        - Docker or Docker Compose
+        - systemd on Linux
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ha_install
+    attributes:
+      label: Home Assistant installation type
+      description: Settings → About → Installation type.
+      options:
+        - Home Assistant OS
+        - Home Assistant Container
+        - Home Assistant Supervised
+        - Home Assistant Core
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: cameras
+    attributes:
+      label: Which cameras are affected, and which work
+      description: |
+        Name each camera and say whether it works. Give its model (Blink app → camera → Device Settings → General, or the model shown in the panel's Cameras tab) and firmware version if the environment report is missing.
+      placeholder: |
+        Front Door: Video Doorbell, firmware 10.123: fails every time
+        Living Room: Outdoor 4, firmware 10.456: works
+    validations:
+      required: true
+
+  - type: dropdown
+    id: blink_app
+    attributes:
+      label: Does live view work in the Blink app for the same camera?
+      options:
+        - Yes, on the same Wi-Fi as Home Assistant
+        - Yes, but only on mobile data
+        - No, it fails in the Blink app too
+        - Not tried
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: Versions, if there is no environment report
+      description: Integration, proxy and Home Assistant versions.
+      placeholder: Integration 1.4.5, proxy 1.4.5, Home Assistant 2026.12.0
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines from the attempt
+      description: |
+        From the add-on (or proxy) log and Settings → System → Logs, the lines from the failing attempt, with the time and time zone. Lines starting `Blink reset the live-view connection …` or `The live view for … ended …` are the most useful. Remove anything you do not want public.
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Network (for example a mesh or 5G home internet), the device and browser you watched on, and whether anything changed recently.

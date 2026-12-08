@@ -150,6 +150,34 @@ select by hand, and the panel's **Show report** has the full text.
 [#80]: https://github.com/Teethree89/ha-blink-live-view-proxy/issues/80
 [#91]: https://github.com/Teethree89/ha-blink-live-view-proxy/issues/91
 
+## Environment report
+
+A diagnostics report covers one live view. The environment report covers the
+whole setup, for opening an issue. On the panel's **Overview** tab, **Copy
+environment report** copies it, formatted for GitHub, and shows it below the
+button so it can be read first. It contains:
+
+- Home Assistant's version, installation type, operating system, host and
+  architecture, and the integration's and proxy's versions.
+- The platform the proxy runs on, its Python, blinkpy and ffmpeg, and how it
+  was installed.
+- Every camera's name, model (`product_type`), camera type, firmware,
+  push-to-talk support, and whether Home Assistant preloads its stream.
+- The proxy settings that change live view, such as `send_liveview_token` and
+  `liveview_stats`.
+- The dashboard's checks that are not OK.
+- The proxy's recent live views (the one-line summary of each, healthy or not,
+  last 30), and its recent warnings and errors (last 50), both kept in memory
+  since the proxy started.
+- Home Assistant's recorded warnings and errors from this integration, and
+  from Home Assistant's stream component about one of its cameras.
+
+It leaves out the Blink account, credentials, tokens, serial numbers, account,
+network and camera ids, URLs, IP addresses and e-mail addresses. Camera names
+stay in, because they are how log lines are matched to cameras. A proxy from
+before 1.5.0 has no `/report` route, and the report says so in place of its
+half.
+
 ## Home Assistant stopped retrying a camera that never played
 
 Home Assistant retries a failed camera stream for as long as the stream

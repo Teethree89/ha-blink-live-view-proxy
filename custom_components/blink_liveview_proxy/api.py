@@ -96,6 +96,10 @@ class BlinkLiveviewProxyClient:
         """Fetch the proxy's unauthenticated status, including its version."""
         return await self._request_json("/status")
 
+    async def async_get_report(self) -> dict[str, Any]:
+        """The proxy's redacted half of the environment report (1.5.0 and later)."""
+        return await self._request_json("/report")
+
     async def async_get_devices(self, poll_seconds: int) -> dict[str, Any]:
         """Fetch camera and sync module state, and keep the proxy's poll alive.
 
