@@ -24,7 +24,10 @@ from homeassistant.components.stream.core import STREAM_SETTINGS_NON_LL_HLS
 import homeassistant.components.stream.hls  # noqa: F401  registers the HLS output
 from homeassistant.core import HomeAssistant
 import homeassistant.util.dt as dt_util
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+try:
+    from pytest_homeassistant.common import async_fire_time_changed
+except ImportError:  # Home Assistant before 2026.11
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.blink_liveview_proxy.camera import BlinkLiveviewProxyCamera
 
@@ -126,6 +129,7 @@ async def test_a_running_timer_is_left_alone(hass: HomeAssistant) -> None:
     stream._async_update_state(False)
     camera._stream_state_changed(stream)
     assert track.idle_timer._unsub is unsub
+    track.idle_timer.clear()
 
 
 async def test_the_guard_is_installed_once(hass: HomeAssistant) -> None:
