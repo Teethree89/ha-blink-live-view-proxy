@@ -9,6 +9,39 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.5.4] — 2026-12-09
+
+Debug captures leave out Blink account details, and a live view's log line
+says how far the camera got. Update the add-on or standalone proxy; the
+integration only changes its version.
+
+### Fixed
+
+- Debug captures leave out Blink account, network, sync-module, camera,
+  doorbell, client and target ids, serial numbers, the network's name,
+  transaction ids, and IPv4 addresses. Earlier captures included them in
+  BlinkPy's homescreen and command-status lines
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+- Cold cloud clip originals download within an explicit time and size limit.
+  A clip that is still arriving is not cut off at BlinkPy's default deadline,
+  and a stalled or oversized download leaves no partial file behind and frees
+  the download slot. Thanks to [@mforzano](https://github.com/mforzano)
+  ([#105](https://github.com/Teethree89/ha-blink-live-view-proxy/pull/105)).
+- The end of every live view no longer logs `Connection error. Endpoint …
+  possibly down or throttled. Error:`. That was BlinkPy's message for a 404
+  from Blink's `command/done` call. The proxy now makes the call itself and
+  logs what Blink answered: a 404 or success at debug level, anything else as
+  a warning with the status
+  ([#107](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/107)).
+
+### Changed
+
+- The line logged when a live view ends says how far the video timestamps
+  got, or `all of it for the first picture` if the camera never got past its
+  first frame ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+- Debug logging shows short non-video messages from Blink in full, up to 64
+  bytes, instead of only their first 16.
+
 ## [1.5.3] — 2026-12-09
 
 Download proxy debug logs directly from the dashboard. Update both the
