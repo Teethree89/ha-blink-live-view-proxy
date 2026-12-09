@@ -9,6 +9,30 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.5.3] — 2026-12-09
+
+Download proxy debug logs directly from the dashboard. Update both the
+integration and the add-on or standalone proxy for the download button.
+
+### Added
+
+- **Download debug log** on the **Overview** tab's **Report a problem** card
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  After debug logging stops, the button saves the latest redacted capture
+  as a `blink-proxy-debug.log` file on add-on, Docker, and systemd installs.
+  The proxy retains up to 2 MiB in memory until a new capture starts or the
+  proxy restarts.
+
+### Fixed
+
+- Home Assistant's sign-in warnings distinguish a missing proxy response
+  from an HTTP error. The environment report shows the first and last
+  occurrence of repeated Home Assistant warnings, with their count
+  ([#109](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/109)).
+- The live-view player reserves E-008 for a browser autoplay block. Media
+  and startup failures follow the existing playback diagnostics
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+
 ## [1.5.2] — 2026-12-08
 
 Turn on full debug logging from the dashboard, for a limited time. The

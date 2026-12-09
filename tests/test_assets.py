@@ -933,8 +933,9 @@ def test_sound_is_reachable_on_the_player() -> None:
         "a refused unmuted start falls back to the muted one, not to a still frame",
     )
     check(
-        player.count("statusText.textContent = \"Tap play to start live view\";") == 2,
-        "the fallback still ends in the old message when even muted is refused",
+        'if (playError?.name === "NotAllowedError")' in player
+        and 'statusText.textContent = "Tap play to start live view";' in player,
+        "the fallback offers a tap when the browser blocks autoplay",
     )
     check(
         "if (!restoringMute) rememberSound(!video.muted);" in player,

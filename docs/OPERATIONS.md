@@ -188,9 +188,16 @@ every other library included, at DEBUG. It turns itself off when the time is
 up, or with **Turn off**. It is never saved, so a restart goes back to the
 configured level. The environment report says whether it is on.
 
-The lines go to the proxy's own log: the add-on's **Log** tab, or `journalctl`
-or `docker logs` for a standalone proxy. There are many of them, so turn it on,
-reproduce the problem once, and copy the lines from that attempt.
+Turn it on, reproduce the problem once, then select **Turn off** and
+**Download debug log** on the same card. The button also appears when debug
+logging turns itself off. It saves the latest capture as `blink-proxy-debug.log`
+on every install type.
+The capture holds up to 2 MiB of recent log lines in memory and is cleared when
+the next capture starts or the proxy restarts.
+
+The lines also go to the proxy's own log. Use the add-on's **Log** tab,
+`journalctl` for systemd, or `docker logs` for a standalone container to read
+the service log, including lines older than the dashboard capture.
 
 Debug lines are redacted before they are written, by the same rules as the
 environment report: credentials, tokens, URLs, account ids, e-mail addresses

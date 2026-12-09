@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from custom_components.blink_liveview_proxy import companion, views
-from custom_components.blink_liveview_proxy.api import ProxyConnectionError
+from custom_components.blink_liveview_proxy.api import ProxyAuthError, ProxyConnectionError
 from custom_components.blink_liveview_proxy.failures import failure_payload
 from custom_components.blink_liveview_proxy.prerequisites import build
 
@@ -25,6 +25,29 @@ async def test_auth_action_preserves_client_errors(hass, hass_client, status, re
     body = await response.json()
     assert body["reason"] == reason
     assert "private" not in str(body)
+
+
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (ProxyConnectionError("private"), "could not get a sign-in response from the proxy"),
+        (ProxyAuthError("private"), "The proxy returned HTTP 401"),
+        (ProxyConnectionError("private", 404), "The proxy returned HTTP 404"),
+        (ProxyConnectionError("private", 503), "The proxy returned HTTP 503"),
+    ],
+)
+async def test_auth_status_log_names_the_proxy_response(hass, hass_client, caplog, error, expected):
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "http", {})
+    hass.http.register_view(views.BlinkLiveviewProxyAuthStatusView(hass))
+    proxy = SimpleNamespace(async_get_auth_status=AsyncMock(side_effect=error))
+    with patch.object(views, "_auth_client", return_value=proxy):
+        client = await hass_client()
+        response = await client.get("/api/blink_liveview_proxy/auth/status")
+    assert response.status == 200
+    assert expected in caplog.text
+    assert "private" not in caplog.text
 
 
 @pytest.mark.parametrize("method,expected", [("supervisor", "Apps"), ("container", "container"), ("systemd", "systemctl")])

@@ -54,7 +54,7 @@ def ha_log_entries(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Home Assistant's recorded warnings and errors that concern this integration.
 
     `records` is system_log's list: newest first, each with a name, a level, a
-    timestamp, the messages (newest last), a count and an exception.
+    first and latest timestamps, the messages (newest last), a count and an exception.
     """
     kept: list[dict[str, Any]] = []
     for record in records:
@@ -71,9 +71,11 @@ def ha_log_entries(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if exception:
             message += f" [{exception[-1]}]"
         timestamp = record.get("timestamp")
+        first_occurred = record.get("first_occurred")
         kept.append(
             {
                 "time": _local_time(timestamp) if timestamp else "",
+                "first_time": _local_time(first_occurred) if first_occurred else "",
                 "level": str(record.get("level") or ""),
                 "logger": name,
                 "count": int(record.get("count") or 1),
@@ -128,8 +130,12 @@ def _log_block(title: str, entries: list[dict[str, Any]], empty: str) -> list[st
     for entry in entries:
         count = entry.get("count") or 1
         repeat = f" (x{count})" if count > 1 else ""
+        timestamp = entry.get("time") or ""
+        first_time = entry.get("first_time")
+        if count > 1 and first_time and timestamp and first_time != timestamp:
+            timestamp = f"first {first_time}, last {timestamp}"
         lines.append(
-            f"{entry.get('time', '')} {entry.get('level', '')} "
+            f"{timestamp} {entry.get('level', '')} "
             f"{entry.get('logger', '')}: {entry.get('message', '')}{repeat}"
         )
     lines += ["```", "", "</details>", ""]

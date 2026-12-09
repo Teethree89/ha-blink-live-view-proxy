@@ -238,7 +238,7 @@ def test_start_watchdog() -> None:
           "a picture appearing disarms it on both paths")
     check("  disarmStartWatchdog();\n  if (endTimer)" in page, "ending a session disarms it")
     check(
-        page.count("if (tapNeeded) disarmStartWatchdog();") == 2 and page.count("tapNeeded = true;") == 2,
+        page.count("if (tapNeeded) disarmStartWatchdog();") == 2,
         "a browser that wants a tap to start is waiting for the viewer, not stalled",
     )
     check("bytesArrived = true" in page and "mpegts.Events.STATISTICS_INFO" in page,
@@ -421,6 +421,54 @@ def test_diagnostics() -> None:
           "each camera card in the panel has its Diagnostics list")
 
 
+def test_playback_rejections() -> None:
+    """Run the rendered player code with browser playback failures."""
+    print("playback rejections")
+    node = shutil.which("node")
+    if not node:
+        print("  SKIP  node is not installed, cannot run the player")
+        return
+    page = player_page()
+    start = re.search(r"^async function startPlayback\(\) \{.*?^\}", page, re.M | re.S)
+    limit = re.search(r"^function sessionLimitMessage\(\) \{.*?^\}", page, re.M | re.S)
+    assert start and limit
+    script = """
+const assert = require("node:assert/strict");
+const video = { paused: true, classList: { contains: () => false } };
+const statusText = {};
+let tapNeeded, restoringMute, errors;
+const soundWanted = () => !video.muted;
+const syncSoundButton = () => {};
+const failureMessage = code => code;
+const noPictureMessage = () => "start failure";
+async function tracedPlay() {
+  const error = errors.shift();
+  if (error) throw new DOMException("Playback rejected", error);
+}
+""" + start.group(0) + "\n" + limit.group(0) + """
+async function check(muted, rejections, expected) {
+  video.muted = muted;
+  tapNeeded = false;
+  statusText.textContent = "Waiting for video";
+  errors = rejections;
+  await startPlayback();
+  assert.equal(sessionLimitMessage(), expected);
+  assert.equal(statusText.textContent === "Tap play to start live view", expected === "E-008");
+  assert.equal(errors.length, 0);
+}
+(async () => {
+  await check(true, ["NotSupportedError"], "start failure");
+  await check(true, ["NotAllowedError"], "E-008");
+  await check(false, ["NotAllowedError", "NotSupportedError"], "start failure");
+  await check(false, ["NotAllowedError", null], "start failure");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    check(result.returncode == 0, "E-008 is reserved for autoplay blocks after the muted fallback")
+    if result.returncode:
+        print(result.stderr[:2000])
+
+
 def main() -> int:
     test_javascript_parses()
     test_portrait()
@@ -431,6 +479,7 @@ def main() -> int:
     test_failure_codes()
     test_warm_up_switch()
     test_diagnostics()
+    test_playback_rejections()
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:
         print("\nfailed:")

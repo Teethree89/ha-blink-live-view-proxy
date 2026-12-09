@@ -241,11 +241,18 @@ def _auth_failure_payload(err: Exception, hass: HomeAssistant | None = None) -> 
         status = err.status
     else:
         status = None
-    LOGGER.warning(
-        "Proxy authentication request failed (%s, upstream status %s)",
-        type(err).__name__,
-        status,
-    )
+    if status is None:
+        LOGGER.warning(
+            "Home Assistant could not get a sign-in response from the proxy (%s). "
+            "This can happen while the proxy restarts.",
+            type(err).__name__,
+        )
+    else:
+        LOGGER.warning(
+            "The proxy returned HTTP %s for a sign-in request (%s).",
+            status,
+            type(err).__name__,
+        )
     method = None
     if hass is not None:
         try:
@@ -1639,23 +1646,30 @@ async function startPlayback() {{
   // browser refuses anyway, fall back to the muted start it does allow rather
   // than leaving a still picture and "Tap play".
   if (soundWanted()) video.muted = false;
+  let playError;
   try {{
     await tracedPlay();
     return;
   }} catch (err) {{
-    if (video.muted) {{
-      statusText.textContent = "Tap play to start live view";
-      tapNeeded = true;
+    playError = err;
+  }}
+
+  if (!video.muted) {{
+    restoringMute = true;
+    video.muted = true;
+    restoringMute = false;
+    syncSoundButton();
+    try {{
+      await tracedPlay();
       return;
+    }} catch (err) {{
+      playError = err;
     }}
   }}
-  restoringMute = true;
-  video.muted = true;
-  restoringMute = false;
-  syncSoundButton();
-  try {{
-    await tracedPlay();
-  }} catch (err) {{
+
+  // Only an autoplay permission failure can be resolved by tapping play.
+  // Leave the start watchdog in charge of other playback errors.
+  if (playError?.name === "NotAllowedError") {{
     statusText.textContent = "Tap play to start live view";
     tapNeeded = true;
   }}
@@ -3687,8 +3701,11 @@ class BlinkLiveviewProxyPanelDebugView(HomeAssistantView):
         )
 
     @require_admin
-    async def get(self, _request: web.Request) -> web.Response:
+    async def get(self, request: web.Request) -> web.Response:
         try:
+            if request.query.get("log") == "1":
+                log = await self._client().async_get_debug_log()
+                return web.json_response(log, headers=AUTH_VIEW_HEADERS)
             state = await self._client().async_get_debug_logging()
         except Exception as err:  # noqa: BLE001 - redact all upstream details
             return self._failure(err)

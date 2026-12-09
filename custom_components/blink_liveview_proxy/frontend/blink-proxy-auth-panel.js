@@ -213,12 +213,45 @@ class BlinkProxyAuthPanel extends HTMLElement {
     this._render();
     try {
       this._debug = await this._panelApi("POST", "/debug", { enabled, minutes: (this._debug && this._debug.default_minutes) || 30 });
-      this._notice = enabled
-        ? "Debug logging is on. Reproduce the problem once, then copy the lines around it from the add-on's Log tab."
-        : "Debug logging is off.";
+      if (enabled) {
+        this._notice = typeof this._debug.log_available === "boolean"
+          ? "Debug logging is on. Reproduce the problem, then turn it off to download the log here."
+          : "Debug logging is on. Reproduce the problem, then check the proxy's log.";
+      } else {
+        this._notice = this._debug.log_available
+          ? "Debug logging is off. The log is ready to download."
+          : "Debug logging is off.";
+      }
     } catch (error) {
       const body = error && error.body;
       this._notice = (body && body.message) || "Home Assistant could not change the debug switch.";
+    } finally {
+      this._debugBusy = false;
+      this._render();
+    }
+  }
+
+  async _downloadDebugLog() {
+    this._debugBusy = true;
+    this._render();
+    try {
+      const { log } = await this._panelApi("GET", "/debug?log=1");
+      if (!log) {
+        this._notice = "There is no completed debug log to download.";
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([log], { type: "text/plain;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "blink-proxy-debug.log";
+      link.hidden = true;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this._notice = "Debug log download started.";
+    } catch (_error) {
+      this._notice = "Home Assistant could not load the debug log.";
     } finally {
       this._debugBusy = false;
       this._render();
@@ -233,10 +266,14 @@ class BlinkProxyAuthPanel extends HTMLElement {
     }
     const minutes = debug.default_minutes || 30;
     if (!debug.enabled) {
+      const instructions = typeof debug.log_available === "boolean"
+        ? "Turn it on, reproduce the issue, then turn it off to download the redacted log."
+        : "Turn it on, reproduce the issue, then check the proxy's log.";
       return `<div class="debug">
           <h3>Debug logging</h3>
-          <p class="muted">Off. When on, the proxy logs everything it and Blink exchange, every library included, to its own log (the add-on's <b>Log</b> tab). It turns itself off after ${minutes} minutes. Debug lines are redacted like the report, but there are a lot of them: reproduce the problem once, then copy the lines around it.</p>
+          <p class="muted">Off. ${instructions} It turns itself off after ${minutes} minutes.</p>
           <button type="button" id="debug-on" ${this._debugBusy ? "disabled" : ""}>Turn on for ${minutes} minutes</button>
+          ${debug.log_available ? `<button type="button" id="download-debug-log" class="secondary" ${this._debugBusy ? "disabled" : ""}>Download debug log</button>` : ""}
         </div>`;
     }
     const until = debug.until ? new Date(debug.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
@@ -1037,6 +1074,7 @@ class BlinkProxyAuthPanel extends HTMLElement {
     this.shadowRoot.getElementById("copy-report")?.addEventListener("click", () => this._copyReport());
     this.shadowRoot.getElementById("debug-on")?.addEventListener("click", () => this._setDebug(true));
     this.shadowRoot.getElementById("debug-off")?.addEventListener("click", () => this._setDebug(false));
+    this.shadowRoot.getElementById("download-debug-log")?.addEventListener("click", () => this._downloadDebugLog());
     this.shadowRoot.getElementById("open-issue")?.addEventListener("click", (event) => window.open(event.currentTarget.dataset.url, "_blank", "noopener"));
     this.shadowRoot.getElementById("back")?.addEventListener("click", () => this._back());
     // Offered, never automatic: a proxy update needs no reload - the panel
