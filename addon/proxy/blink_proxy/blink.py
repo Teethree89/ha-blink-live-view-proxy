@@ -570,7 +570,39 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             LOGGER.exception("Error while polling the Blink live-view command")
         finally:
             with contextlib.suppress(Exception):
-                await blink_api.request_command_done(blink, network_id, self.command_id)
+                await mark_command_done(blink, network_id, self.command_id)
+
+
+async def mark_command_done(blink: Any, network_id: Any, command_id: Any) -> int | None:
+    """Tell Blink a live-view command is finished, and log what it answered.
+
+    BlinkPy's request_command_done turns a 404 into a bare
+    ClientConnectionError, which it logs as "Connection error. Endpoint ...
+    possibly down or throttled. Error: " with nothing after it. That ERROR line
+    closed every session (#107) and said nothing about why. Asking for the raw
+    response instead lets the proxy say what Blink actually answered.
+    """
+    url = f"{blink.urls.base_url}/network/{network_id}/command/{command_id}/done/"
+    response = await blink_api.http_post(blink, url, json=False)
+    status = getattr(response, "status", None)
+    with contextlib.suppress(Exception):
+        response.release()
+    if status is not None and 200 <= status < 300:
+        LOGGER.debug("Blink marked live-view command %s done", command_id)
+    elif status == 404:
+        LOGGER.debug(
+            "Blink answered 404 when asked to mark live-view command %s done; "
+            "it no longer lists the command, which has already ended",
+            command_id,
+        )
+    else:
+        LOGGER.warning(
+            "Blink answered %s when asked to mark live-view command %s done",
+            status if status is not None else "nothing",
+            command_id,
+        )
+    return status
+
 
 class BlinkClient:
     """Owns BlinkPy auth/session state and camera lookup."""

@@ -222,7 +222,7 @@ def test_viewer_close_is_summarised() -> None:
 
 def with_command_api(statuses: list[dict]) -> tuple[list[str], object, object]:
     calls: list[str] = []
-    original = (blink_mod.blink_api.request_command_status, blink_mod.blink_api.request_command_done)
+    original = (blink_mod.blink_api.request_command_status, blink_mod.mark_command_done)
 
     async def status(_blink, _network, _command):
         calls.append("status")
@@ -234,13 +234,13 @@ def with_command_api(statuses: list[dict]) -> tuple[list[str], object, object]:
 
     statuses_default = {"status_code": 908, "commands": [{"id": 42, "state_condition": "running"}]}
     blink_mod.blink_api.request_command_status = status
-    blink_mod.blink_api.request_command_done = done
+    blink_mod.mark_command_done = done
     return calls, original[0], original[1]
 
 
 def restore(status: object, done: object) -> None:
     blink_mod.blink_api.request_command_status = status
-    blink_mod.blink_api.request_command_done = done
+    blink_mod.mark_command_done = done
 
 
 def test_poll_wakes_when_connection_is_lost() -> None:
@@ -291,6 +291,59 @@ def test_poll_finished_command() -> None:
     check(calls == ["status", "done:42"], "a finished command ends polling without waiting")
 
 
+def test_command_done_answer_is_logged() -> None:
+    print("mark_command_done() and Blink's answer (#107)")
+
+    class Response:
+        def __init__(self, status: int) -> None:
+            self.status = status
+            self.released = False
+
+        def release(self) -> None:
+            self.released = True
+
+    class Urls:
+        base_url = "https://rest-test.example"
+
+    class FakeBlink:
+        urls = Urls()
+
+    original = blink_mod.blink_api.http_post
+    requests: list[tuple[str, bool]] = []
+    logger = logging.getLogger(LOGGER_NAME)
+    records: list[logging.LogRecord] = []
+    handler = logging.Handler()
+    handler.emit = records.append  # type: ignore[method-assign]
+    logger.addHandler(handler)
+    previous_level = logger.level
+    logger.setLevel(logging.DEBUG)
+    try:
+        for status in (200, 404, 500):
+            response = Response(status)
+
+            async def post(_blink, url, json=True, **_kwargs):
+                requests.append((url, json))
+                return response
+
+            blink_mod.blink_api.http_post = post
+            records.clear()
+            answer = asyncio.run(blink_mod.mark_command_done(FakeBlink(), 7, 42))
+            check(answer == status and response.released, f"{status}: returns the status and releases the response")
+            levels = [record.levelno for record in records]
+            if status == 500:
+                check(levels == [logging.WARNING], "500: is a warning")
+            else:
+                check(levels == [logging.DEBUG], f"{status}: stays at debug, not an ERROR line")
+        check(
+            requests[0] == ("https://rest-test.example/network/7/command/42/done/", False),
+            "posts to Blink's command/done route and asks for the raw response",
+        )
+    finally:
+        blink_mod.blink_api.http_post = original
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+
+
 def main() -> int:
     test_reset_keeps_held_video_and_closes_clients()
     test_reset_before_video()
@@ -298,6 +351,7 @@ def main() -> int:
     test_poll_wakes_when_connection_is_lost()
     test_poll_reports_523()
     test_poll_finished_command()
+    test_command_done_answer_is_logged()
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:
         print("\nfailed:")
