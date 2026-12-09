@@ -43,7 +43,7 @@ from .camera_controls import (
     fetch_state,
     flush_deferred,
 )
-from .clip_cache import ClipCache
+from .clip_cache import ClipCache, ClipDownloadBusy
 from .clips import (
     ClipManager,
     clip_download_url,
@@ -703,8 +703,17 @@ async def clip_download_handler(request: web.Request) -> web.FileResponse:
     path = cache.cached_clip(clip_key)
     if path is None:
         manager, clip = await _find_clip(request, clip_key)
+        cloud_original = clip["source"] == "cloud"
         try:
-            path = await cache.ensure_clip(manager, clip)
+            path = await cache.ensure_clip(manager, clip, cold_original=cloud_original)
+        except ClipDownloadBusy:
+            raise web.HTTPTooManyRequests(
+                text="Blink clip download queue is busy\n", headers={"Retry-After": "1"}
+            ) from None
+        except TimeoutError:
+            if not cloud_original:
+                raise
+            raise web.HTTPGatewayTimeout(text="Blink original download timed out\n") from None
         except RuntimeError as err:
             raise web.HTTPBadGateway(text=f"{err}\n") from err
         filename = clip_filename(clip["camera_name"], clip["created_at"], clip["source"])
