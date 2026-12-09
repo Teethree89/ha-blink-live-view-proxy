@@ -335,7 +335,14 @@ def _debug_state() -> dict[str, Any]:
     return switch.state() if switch else {"enabled": False}
 
 async def debug_logging_handler(request: web.Request) -> web.Response:
-    """Whether full debug logging is on, and until when. See debuglog.py."""
+    """Read the debug switch state or the most recent completed capture."""
+    if request.query.get("log") == "1":
+        check_header_authorized(request, "Debug log")
+        switch = debuglog.debug_switch()
+        return web.json_response(
+            {"log": switch.captured_log() if switch else None},
+            headers={"Cache-Control": "no-store"},
+        )
     check_authorized(request)
     return web.json_response(_debug_state(), headers={"Cache-Control": "no-store"})
 

@@ -18,6 +18,7 @@ import io
 import logging
 import pathlib
 import sys
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "proxy"))
@@ -98,15 +99,35 @@ async def test_switch() -> None:
     state = switch.turn_on(5)
     check(root.level == logging.DEBUG, "on turns the level to DEBUG")
     check(state["enabled"] and 290 <= state["remaining_seconds"] <= 300, "for the minutes asked")
+    root.debug("before extending")
     check(switch.turn_on(10_000)["remaining_seconds"] <= debuglog.MAX_MINUTES * 60, "never longer than the maximum")
     check(switch.turn_on("nonsense")["remaining_seconds"] <= debuglog.DEFAULT_MINUTES * 60, "a bad value means the default")
     handle = switch._handle
     check(handle is not None, "a timer is set")
     handle._run()  # what the loop does when the time is up
     check(root.level == logging.INFO and not switch.enabled, "the timer turns it back off, to the level it found")
+    check("before extending" in (switch.captured_log() or ""), "expiry keeps the same log after extending a capture")
     switch.turn_on(1)
     switch.turn_off()
     check(root.level == logging.INFO and switch._handle is None, "off restores the level and drops the timer")
+
+
+async def test_capture_limit() -> None:
+    print("the captured log")
+    root = logging.getLogger("test.debuglog.capture")
+    root.propagate = False
+    switch = debuglog.DebugSwitch(root)
+    with patch.object(debuglog, "MAX_CAPTURE_BYTES", 250):
+        switch.turn_on(1)
+        root.debug("old message: %s", "ä" * 65)
+        root.info("new message: %s", "ä" * 65)
+        switch.turn_off()
+    captured = switch.captured_log() or ""
+    check("Older lines were dropped" in captured and "new message" in captured, "overflow is shown and keeps the newest lines")
+    check("old message" not in captured, "eviction respects the UTF-8 byte limit")
+    switch.turn_on(1)
+    switch.turn_off()
+    check(switch.captured_log() is None, "starting a new capture clears the previous one")
 
 
 def build_app(token: str | None = "proxy-secret") -> web.Application:
@@ -130,6 +151,10 @@ async def test_routes() -> None:
         check(response.status == 401, "reading needs the token")
         response = await client.get("/debug-logging", headers=auth)
         check(response.status == 200 and (await response.json())["enabled"] is False, "reads off")
+        response = await client.get("/debug-logging?log=1&token=proxy-secret")
+        check(response.status == 401, "copying a capture requires the bearer header")
+        response = await client.get("/debug-logging?log=1", headers=auth)
+        check((await response.json())["log"] is None, "nothing to copy before the first capture")
         response = await client.post("/debug-logging?token=proxy-secret", json={"enabled": True})
         check(response.status == 401, "switching does not take a query token")
         response = await client.post("/debug-logging", json={"enabled": "yes"}, headers=auth)
@@ -138,8 +163,23 @@ async def test_routes() -> None:
         body = await response.json()
         check(response.status == 200 and body["enabled"] and body["remaining_seconds"] <= 120, "turns on for the minutes given")
         check(root.level == logging.DEBUG, "and the process logs at DEBUG")
+        check(body["log_available"] is False, "the active capture is not ready to copy")
+        root.debug("A line from this debug session")
+        root.warning("Failed request to https://blink.example/?token=short-token")
+        blinkpy = logging.getLogger("blinkpy.livestream")
+        with patch.object(blinkpy, "propagate", True):
+            blinkpy.debug("Field string: %s", "short-auth-field")
         response = await client.post("/debug-logging", json={"enabled": False}, headers=auth)
-        check((await response.json())["enabled"] is False and root.level == before, "and back off")
+        state = await response.json()
+        check(state["enabled"] is False and root.level == before, "and back off")
+        check(state["log_available"] is True, "stopping advertises the captured log")
+        root.warning("A line after stopping")
+        response = await client.get("/debug-logging?log=1", headers=auth)
+        log = (await response.json())["log"]
+        check(response.status == 200 and response.headers.get("Cache-Control") == "no-store", "returns a non-cacheable capture")
+        check("A line from this debug session" in log and "A line after stopping" not in log, "the capture only covers the debug window")
+        check("Failed request to https://<redacted>" in log and "short-token" not in log, "the copy redacts warnings as well")
+        check("omitted" in log and "short-auth-field" not in log, "the copy omits live-view auth fields")
     finally:
         await client.close()
     client = TestClient(TestServer(build_app(token=None)))
@@ -147,6 +187,8 @@ async def test_routes() -> None:
     try:
         response = await client.post("/debug-logging", json={"enabled": True})
         check(response.status == 503, "a proxy without a token refuses the switch")
+        response = await client.get("/debug-logging?log=1")
+        check(response.status == 503, "a proxy without a token never serves the capture")
     finally:
         await client.close()
         switch = debuglog.debug_switch()
@@ -157,6 +199,7 @@ async def test_routes() -> None:
 def main() -> int:
     test_redaction()
     asyncio.run(test_switch())
+    asyncio.run(test_capture_limit())
     asyncio.run(test_routes())
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:

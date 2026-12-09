@@ -104,6 +104,10 @@ class BlinkLiveviewProxyClient:
         """Whether the proxy's full debug logging is on (1.5.2 and later)."""
         return await self._request_json("/debug-logging")
 
+    async def async_get_debug_log(self) -> dict[str, Any]:
+        """Fetch the redacted log from the last completed debug session."""
+        return await self._request_json("/debug-logging?log=1")
+
     async def async_set_debug_logging(self, enabled: bool, minutes: int) -> dict[str, Any]:
         """Turn the proxy's full debug logging on for some minutes, or off."""
         return await self._request_json(

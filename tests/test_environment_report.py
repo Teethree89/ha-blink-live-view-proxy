@@ -155,9 +155,11 @@ def test_ha_log_filter() -> None:
     print("Home Assistant's log")
     records = [
         {"name": "custom_components.blink_liveview_proxy.camera", "level": "INFO", "timestamp": 1765000000,
+         "first_occurred": 1765000000,
          "message": ["stream failed for http://192.168.1.5:8088/x?token=abc"], "count": 1, "exception": ""},
         {"name": "homeassistant.components.stream.stream.camera.blink_live_font_door", "level": "ERROR",
-         "timestamp": 1765000001, "message": ["Error demuxing stream while finding first packet"], "count": 50, "exception": ""},
+         "first_occurred": 1764999940, "timestamp": 1765000001,
+         "message": ["Error demuxing stream while finding first packet"], "count": 50, "exception": ""},
         {"name": "homeassistant.components.stream.stream.camera.garage", "level": "ERROR",
          "timestamp": 1765000002, "message": ["Error from someone else's camera"], "count": 1, "exception": ""},
         {"name": "homeassistant.components.zwave_js", "level": "ERROR",
@@ -167,6 +169,12 @@ def test_ha_log_filter() -> None:
     check(len(kept) == 2, "only this integration's lines and its cameras' stream lines are kept")
     check(kept[1]["count"] == 50, "with how often each was repeated")
     check("192.168.1.5" not in kept[0]["message"] and "abc" not in kept[0]["message"], "redacted")
+    text = env.render({"ha_log": kept})
+    first, last = env._local_time(1764999940), env._local_time(1765000001)
+    check(f"first {first}, last {last} ERROR" in text and "(x50)" in text,
+          "the report shows both timestamps and the count for repeated entries")
+    once = env._local_time(1765000000)
+    check(f"\n{once} INFO" in text and text.count(once) == 1, "a one-off is shown with one timestamp")
 
 
 def test_render() -> None:
