@@ -22,10 +22,17 @@ from blinkpy.auth import Auth, BlinkTwoFARequiredError
 from blinkpy.blinkpy import Blink
 from blinkpy.livestream import BlinkLiveStream
 
-from .config import create_client_session, load_json_file, resolve_path, save_json_file
+from .config import (
+    blink_app_user_agent,
+    create_client_session,
+    load_json_file,
+    resolve_path,
+    save_json_file,
+)
 from .auth_flow import AuthFlowError
 from .camera_media import install_camera_media_guard
 from .constants import (
+    BLINK_USER_AGENT_MODES,
     IMMI_AUDIO_CONFIG_SEQUENCE,
     IMMI_DATA_FLAG_ACCESSORY_MESSAGE,
     IMMI_DATA_FLAG_AUDIO,
@@ -61,6 +68,19 @@ LOGGER = logging.getLogger(LOGGER_NAME)
 
 # Marks a live view's one-line summary for the environment report (report.py).
 SESSION_EXTRA = {SESSION_MARK: True}
+
+
+def blink_user_agent_from_config(config: dict[str, Any]) -> str:
+    """The blink_user_agent mode to use; anything unrecognised means "default"."""
+    mode = str(config.get("blink_user_agent") or "default").strip().casefold()
+    if mode not in BLINK_USER_AGENT_MODES:
+        LOGGER.warning(
+            "blink_user_agent is %r, which is not one of %s; using \"default\"",
+            config.get("blink_user_agent"),
+            ", ".join(BLINK_USER_AGENT_MODES),
+        )
+        return "default"
+    return mode
 
 
 def liveview_stats_from_config(config: dict[str, Any]) -> str:
@@ -193,9 +213,13 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
         send_token: bool,
         audio_wait_seconds: float = DEFAULT_AUDIO_WAIT_SECONDS,
         stats_mode: str = "zero",
+        user_agent_mode: str = "default",
     ):
         super().__init__(camera, response)
         self.stats_mode = stats_mode if stats_mode in LIVEVIEW_STATS_MODES else "zero"
+        self.user_agent_mode = (
+            user_agent_mode if user_agent_mode in BLINK_USER_AGENT_MODES else "default"
+        )
         self._frame_counter = VideoFrameCounter()
         self.liveview_token = response.get("liveview_token", "") if send_token else ""
         self._write_lock = asyncio.Lock()
@@ -234,9 +258,9 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
         elapsed = time.monotonic() - self._opened_at
         if self._first_video_at is None:
             summary = f"{elapsed:.1f}s after it opened, before any video arrived"
-            if self.stats_mode != "zero":
+            if self._experiments():
                 # A failed experiment has to say which one it was too (#97).
-                summary += f" (liveview_stats: {self.stats_mode})"
+                summary += f" ({'; '.join(self._experiments())})"
             return summary
         first = self._first_video_at - self._opened_at
         summary = (
@@ -247,14 +271,23 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             summary += f", with video timestamps up to {self._video_clock_ms / 1000:.1f}s"
         else:
             summary += ", all of it for the first picture"
-        if self.stats_mode != "zero":
+        if self._experiments():
             # Only when changed, so a default line reads as it always has, and
             # an experiment's line says which experiment it was (#97).
-            summary += (
-                f" ({self._frame_counter.frames} video frames; "
-                f"liveview_stats: {self.stats_mode})"
-            )
+            notes = self._experiments()
+            if self.stats_mode != "zero":
+                notes.insert(0, f"{self._frame_counter.frames} video frames")
+            summary += f" ({'; '.join(notes)})"
         return summary
+
+    def _experiments(self) -> list[str]:
+        """The #97 experiment settings this session ran with, if any."""
+        notes = []
+        if self.stats_mode != "zero":
+            notes.append(f"liveview_stats: {self.stats_mode}")
+        if self.user_agent_mode != "default":
+            notes.append(f"blink_user_agent: {self.user_agent_mode}")
+        return notes
 
     async def auth(self) -> None:
         self._opened_at = time.monotonic()
@@ -651,7 +684,13 @@ class BlinkClient:
         if self.blink is not None:
             return
 
-        self.session = create_client_session()
+        user_agent = None
+        if blink_user_agent_from_config(self.config) == "app":
+            user_agent = blink_app_user_agent()
+            LOGGER.info(
+                "Calling Blink as the Blink app (blink_user_agent: app): %s", user_agent
+            )
+        self.session = create_client_session(user_agent)
         login_data = load_json_file(self.auth_file)
 
         if self._fresh_login:
@@ -1022,6 +1061,7 @@ class BlinkStreamBroker:
             send_token=bool(self.client.config.get("send_liveview_token", False)),
             audio_wait_seconds=audio_wait_from_config(self.client.config),
             stats_mode=liveview_stats_from_config(self.client.config),
+            user_agent_mode=blink_user_agent_from_config(self.client.config),
         )
         await stream.start(host="127.0.0.1", port=None)
         feed_task = asyncio.create_task(stream.feed(), name=f"blink-feed-{slug}")

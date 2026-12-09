@@ -43,6 +43,18 @@ IMMI_KEEPALIVE_EVERY_SECONDS = 10
 # zeros.
 LIVEVIEW_STATS_MODES = ("zero", "frames", "off")
 
+# Which client the proxy says it is on its calls to Blink, set by
+# blink_user_agent (#97):
+#   "default"  no User-Agent of its own, so aiohttp's "Python/3.x aiohttp/3.x"
+#              goes out. BlinkPy has its own User-Agent line commented out.
+#              What every release so far has sent.
+#   "app"      the Blink iOS app's, the string BlinkPy already sends when it
+#              refreshes the sign-in token (see config.blink_app_user_agent).
+# BlinkPy's sign-in requests set their own User-Agent and are unchanged.
+# Nothing says Blink treats clients differently by it; "app" is there to rule
+# that out for cameras that start and then trickle.
+BLINK_USER_AGENT_MODES = ("default", "app")
+
 IMMI_DATA_FLAG_AUDIO_CONFIG = 0x0C
 
 IMMI_DATA_FLAG_SESSION_LV_CMD = 0x17
@@ -161,5 +173,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prefer_v6_liveview": True,
     "send_liveview_token": True,
     "liveview_stats": "zero",
+    "blink_user_agent": "default",
     "cameras": {},
 }

@@ -15,6 +15,14 @@ Debug captures leave out Blink account details, and a live view's log line
 says how far the camera got. Update the add-on or standalone proxy; the
 integration only changes its version.
 
+### Added
+
+- **`blink_user_agent`**, an experiment for newer cameras that start a live
+  view and then trickle ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  `app` makes the proxy's calls to Blink carry the Blink app's User-Agent
+  instead of aiohttp's. It is off by default and hidden on the add-on. See
+  [CONFIGURATION.md](docs/CONFIGURATION.md#blink_user_agent).
+
 ### Fixed
 
 - Debug captures leave out Blink account, network, sync-module, camera,

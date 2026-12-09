@@ -353,6 +353,29 @@ reads a bare `off` as false, and the add-on rejects it. Remove the line to go ba
 `probe` command takes `--liveview-stats` to try a mode without changing the
 config.
 
+### `blink_user_agent`
+
+Which client the proxy says it is on its calls to Blink. Sign-in, the
+live-view request and everything else go through the same HTTP session.
+
+| Value | What the proxy sends |
+|---|---|
+| `default` | No User-Agent of its own, so Blink sees aiohttp's `Python/3.x aiohttp/3.x`. BlinkPy leaves its own User-Agent line commented out. Every release so far has sent this. |
+| `app` | The Blink iOS app's User-Agent, the same one BlinkPy already uses to refresh the sign-in token. |
+
+BlinkPy's sign-in requests set their own User-Agent and are not affected.
+Nothing shows that Blink treats clients differently by this header. The option
+is there to rule that out for newer cameras that start a live view and then
+send only a few kilobytes per second
+([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+With `app`, the proxy logs `Calling Blink as the Blink app` when it starts, and
+each live view's summary line ends with `(blink_user_agent: app)`.
+
+On the add-on it is optional and not shown by default. Add
+`blink_user_agent: app` in the add-on's Configuration, "Edit in YAML", and
+restart the add-on. Remove the line to go back to the default. The `probe`
+command takes `--blink-user-agent` to try it without changing the config.
+
 ## Push-to-Talk
 
 **This is the one feature that needs an HTTPS address.** Browsers only expose

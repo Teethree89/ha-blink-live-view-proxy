@@ -264,6 +264,44 @@ def test_summary_names_the_mode() -> None:
     check("liveview_stats" not in silent._session_summary(), "and not in the default mode")
 
 
+def test_blink_user_agent() -> None:
+    print("blink_user_agent (#97)")
+    from blink_proxy import config as config_mod
+    from blinkpy.helpers.constants import OAUTH_TOKEN_USER_AGENT
+
+    check(DEFAULT_CONFIG.get("blink_user_agent") == "default", "the default is what every release has sent")
+    read = blink_mod.blink_user_agent_from_config
+    check(read({}) == "default", "unset is default")
+    check(read({"blink_user_agent": "App"}) == "app", "case does not matter")
+    check(read({"blink_user_agent": "android"}) == "default", "a value it does not know falls back to default")
+    check(config_mod.blink_app_user_agent() == OAUTH_TOKEN_USER_AGENT, "app is the User-Agent BlinkPy refreshes tokens with")
+
+    async def headers(user_agent: str | None) -> str | None:
+        session = config_mod.create_client_session(user_agent)
+        try:
+            return session.headers.get("User-Agent")
+        finally:
+            await session.close()
+
+    check(asyncio.run(headers(None)) is None, "default adds no User-Agent of its own")
+    check(asyncio.run(headers("Blink/1 test")) == "Blink/1 test", "app puts it on the session")
+
+    stream = blink_mod.TokenAwareBlinkLiveStream(
+        FakeCamera(), RESPONSE, send_token=True, audio_wait_seconds=0, user_agent_mode="app"
+    )
+    stream._opened_at = time.monotonic()
+    check("before any video arrived (blink_user_agent: app)" in stream._session_summary(), "the session line names it")
+    stream._first_video_at = stream._opened_at
+    stream._video_bytes = 1000
+    summary = stream._session_summary()
+    check("(blink_user_agent: app)" in summary and "video frames" not in summary, "without a frame count when stats are default")
+    both = blink_mod.TokenAwareBlinkLiveStream(
+        FakeCamera(), RESPONSE, send_token=True, audio_wait_seconds=0, stats_mode="off", user_agent_mode="app"
+    )
+    both._opened_at = time.monotonic()
+    check("(liveview_stats: off; blink_user_agent: app)" in both._session_summary(), "and both experiments together")
+
+
 def main() -> int:
     test_frame_counter()
     test_payload_layout()
@@ -272,6 +310,7 @@ def main() -> int:
     test_off_mode_sends_keepalive_only()
     test_config()
     test_summary_names_the_mode()
+    test_blink_user_agent()
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:
         print("\nfailed:")
