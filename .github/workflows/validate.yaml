@@ -296,4 +296,8 @@ jobs:
           pip install --no-deps blinkpy==0.26.0 aiofiles sortedcontainers python-slugify
 
       - name: Blink entity platform tests
-        run: pytest tests/ha -o asyncio_mode=auto -p no:cacheprovider
+        # Home Assistant 2026.11 aliases httpx at import time. Load it before
+        # pytest discovers plugins that may otherwise import httpx first.
+        run: >-
+          python -c 'import homeassistant; import pytest; raise SystemExit(pytest.main())'
+          tests/ha -o asyncio_mode=auto -p no:cacheprovider
