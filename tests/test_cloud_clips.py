@@ -1,11 +1,8 @@
 """Cloud clips are listed from Blink's v4 media list.
 
-Blink stopped returning new clips from GET /api/v1/accounts/{id}/media/changed,
-the endpoint blinkpy 0.25.9 calls, while the Blink app (on POST
-/api/v4/accounts/{id}/media) still showed them, so the viewer was empty (#92).
-These tests stand in for Blink at blinkpy's HTTP functions and pin the v4
-request, its pagination, the URL handling and the fallback. Run from the repo
-root:
+BlinkPy calls POST /api/v4/accounts/{id}/media for new clips. These tests
+stand in for Blink at BlinkPy's HTTP boundary and exercise the request,
+pagination, and URL handling. Run from the repo root:
 
     python tests/test_cloud_clips.py
 """
@@ -65,19 +62,16 @@ class FakeClient:
 class FakeApi:
     """Stands in for blinkpy.api: answers v4 POSTs from a list, logs calls."""
 
-    def __init__(self, v4_pages: list[Any], v1_pages: list[Any] | None = None) -> None:
+    def __init__(self, v4_pages: list[Any]) -> None:
         self.v4_pages = list(v4_pages)
-        self.v1_pages = list(v1_pages or [])
         self.posts: list[str] = []
-        self.v1_calls = 0
 
     async def http_post(self, blink: Any, url: str, **_kwargs: Any) -> Any:
         self.posts.append(url)
         return self.v4_pages.pop(0) if self.v4_pages else {"media": []}
 
-    async def request_videos(self, blink: Any, time: Any = None, page: int = 0) -> Any:
-        self.v1_calls += 1
-        return self.v1_pages.pop(0) if self.v1_pages else {"media": []}
+    async def http_get(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("The clip list must use BlinkPy's v4 POST")
 
 
 def recent(minutes: int) -> str:
@@ -91,15 +85,15 @@ def entry(camera: str, minutes: int, media: str | None, **extra: Any) -> dict[st
 
 def run(fake: FakeApi, **kwargs: Any) -> list[dict[str, Any]]:
     original_post = clips_module.blink_api.http_post
-    original_videos = clips_module.blink_api.request_videos
+    original_get = clips_module.blink_api.http_get
     clips_module.blink_api.http_post = fake.http_post
-    clips_module.blink_api.request_videos = fake.request_videos
+    clips_module.blink_api.http_get = fake.http_get
     try:
         manager = ClipManager(FakeClient())  # type: ignore[arg-type]
         return asyncio.run(manager.list_clips(source="cloud", **kwargs))
     finally:
         clips_module.blink_api.http_post = original_post
-        clips_module.blink_api.request_videos = original_videos
+        clips_module.blink_api.http_get = original_get
 
 
 def test_v4_list_is_used() -> None:
@@ -118,7 +112,7 @@ def test_v4_list_is_used() -> None:
         ]
     )
     clips = run(fake)
-    check(len(fake.posts) == 1 and fake.v1_calls == 0, "one v4 POST, media/changed untouched")
+    check(len(fake.posts) == 1, "one v4 POST")
     url = urllib.parse.urlsplit(fake.posts[0])
     check(
         f"{url.scheme}://{url.netloc}{url.path}" == f"{BASE}/api/v4/accounts/1234/media",
@@ -173,12 +167,13 @@ def test_hostile_urls_are_dropped() -> None:
     )
 
 
-def test_fallback_to_media_changed() -> None:
-    print("\nmedia/changed is still asked when v4 does not answer")
-    fake = FakeApi([None], v1_pages=[{"media": [entry("Front Door", 1, "/old")]}])
+def test_failed_page_keeps_previous_clips() -> None:
+    print("\nclips from completed pages survive a later request failure")
+    fake = FakeApi([{"media": [entry("Front Door", 1, "/clip")], "pagination_key": "next"}, None])
     clips = run(fake)
-    check(fake.v1_calls >= 1, "the old endpoint is tried")
-    check([c["url"] for c in clips] == [f"{BASE}/old"], "and its clips are listed")
+    check(len(fake.posts) == 2, "the failed page ends pagination")
+    check([c["url"] for c in clips] == [f"{BASE}/clip"], "clips from before the failure are kept")
+    check(run(FakeApi([None])) == [], "a failed first request returns an empty list")
 
 
 def main() -> int:
@@ -186,7 +181,7 @@ def main() -> int:
         test_v4_list_is_used,
         test_pagination_follows_keys,
         test_hostile_urls_are_dropped,
-        test_fallback_to_media_changed,
+        test_failed_page_keeps_previous_clips,
     ):
         test()
 

@@ -33,6 +33,13 @@ integration and the add-on or standalone proxy for the download button.
   and startup failures follow the existing playback diagnostics
   ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
 
+### Changed
+
+- Upgraded to **BlinkPy 0.26.0**. Cloud clips and motion polling use BlinkPy's
+  supported clip API, which replaces the proxy's temporary v4 listing and
+  the old `media/changed` fallback
+  ([#93](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/93)).
+
 ## [1.5.2] — 2026-12-08
 
 Turn on full debug logging from the dashboard, for a limited time. The

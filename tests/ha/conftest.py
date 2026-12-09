@@ -5,7 +5,7 @@ release, plus blinkpy for the proxy side. The other tests in tests/ need
 neither. From the repo root:
 
     pip install pytest-homeassistant-custom-component PyTurboJPEG
-    pip install --no-deps blinkpy==0.25.9
+    pip install --no-deps blinkpy==0.26.0
     pytest tests/ha -o asyncio_mode=auto
 
 The proxy here is the real one - its routes and device module - serving a

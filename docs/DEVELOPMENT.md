@@ -76,7 +76,7 @@ tests above deliberately avoid. They need their own environment:
 
 ```bash
 pip install pytest-homeassistant-custom-component PyTurboJPEG
-pip install --no-deps blinkpy==0.25.9 aiofiles sortedcontainers python-slugify
+pip install --no-deps blinkpy==0.26.0 aiofiles sortedcontainers python-slugify
 pytest tests/ha -o asyncio_mode=auto
 ```
 
