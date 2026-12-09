@@ -57,6 +57,18 @@ switch or reading the capture requires a bearer token in the `Authorization`
 header. A proxy without a configured token answers 503 for those requests.
 See [OPERATIONS.md](OPERATIONS.md#debug-logging).
 
+`GET /liveview-experiments` lists the live-view experiments
+(`send_liveview_token`, `liveview_stats`, `blink_user_agent`). Each one shows
+its current `value`, the `configured` value, whether it is `overridden`, its
+`choices`, and a `label`. `overridden` at the top level lists the names that
+were changed from the dashboard. `POST /liveview-experiments` with
+`{"set": {"blink_user_agent": "app"}}` changes one or more of them. Setting the
+configured value clears that override. `{"reset": true}` clears them all. A
+value outside `choices` returns 400. Both routes need the proxy token. Changing
+the experiments needs it in the `Authorization` header, as for the debug
+switch. `GET /report` lists the overridden names as `experiments_overridden`.
+See [OPERATIONS.md](OPERATIONS.md#live-view-experiments).
+
 ## Self-update
 
 - `POST /update`

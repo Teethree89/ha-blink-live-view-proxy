@@ -116,6 +116,14 @@ class BlinkLiveviewProxyClient:
             json_body={"enabled": enabled, "minutes": minutes},
         )
 
+    async def async_get_experiments(self) -> dict[str, Any]:
+        """The live-view experiments, as set and as configured (1.5.5 and later)."""
+        return await self._request_json("/liveview-experiments")
+
+    async def async_set_experiments(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Change live-view experiments ({"set": {...}}) or reset them ({"reset": true})."""
+        return await self._request_json("/liveview-experiments", method="POST", json_body=body)
+
     async def async_get_devices(self, poll_seconds: int) -> dict[str, Any]:
         """Fetch camera and sync module state, and keep the proxy's poll alive.
 

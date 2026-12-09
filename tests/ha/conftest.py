@@ -38,6 +38,7 @@ for path in (ROOT, ROOT / "proxy", ROOT / "tests"):
 from blink_fakes import FakeBlink  # noqa: E402
 from blink_proxy.blink import BlinkClient  # noqa: E402
 from blink_proxy.devices import DevicePoller  # noqa: E402
+from blink_proxy.experiments import ExperimentStore  # noqa: E402
 from blink_proxy.routes import (  # noqa: E402
     auth_status_handler,
     cameras_handler,
@@ -45,6 +46,8 @@ from blink_proxy.routes import (  # noqa: E402
     debug_logging_set_handler,
     devices_handler,
     health_handler,
+    liveview_experiments_handler,
+    liveview_experiments_set_handler,
     motion_detection_handler,
     report_handler,
     snapshot_handler,
@@ -116,6 +119,9 @@ class FakeProxy:
         app["client"] = client
         app["config"] = config
         app["proxy_token"] = PROXY_TOKEN
+        app["experiments"] = ExperimentStore(
+            config, pathlib.Path(tmp) / "liveview-experiments.json"
+        )
 
         class Controller:
             state = "success"
@@ -131,6 +137,8 @@ class FakeProxy:
         app.router.add_get("/report", report_handler)
         app.router.add_get("/debug-logging", debug_logging_handler)
         app.router.add_post("/debug-logging", debug_logging_set_handler)
+        app.router.add_get("/liveview-experiments", liveview_experiments_handler)
+        app.router.add_post("/liveview-experiments", liveview_experiments_set_handler)
         app.router.add_get("/cameras", cameras_handler)
         app.router.add_get("/devices", devices_handler)
         app.router.add_get("/cameras/{slug}/snapshot.jpg", snapshot_handler)

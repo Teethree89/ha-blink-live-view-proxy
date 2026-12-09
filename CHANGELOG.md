@@ -9,6 +9,18 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## Unreleased
+
+### Added
+
+- **Live-view experiments on the dashboard.** The **Report a problem** card
+  has menus for `send_liveview_token`, `liveview_stats` and
+  `blink_user_agent`, so you can try them without editing YAML or
+  `config.json` over SSH. Changes apply from the next live view, with no
+  restart, are saved next to the Blink auth file, and are marked in the
+  environment report. Only administrators see the menus
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+
 ## [1.5.4] — 2026-12-09
 
 Debug captures leave out Blink account details, and a live view's log line

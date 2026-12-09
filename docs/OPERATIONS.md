@@ -211,6 +211,28 @@ The switch needs the proxy's API token, and only Home Assistant administrators
 see it. Home Assistant's own side has its own switch: **Enable debug logging**
 on the integration's page.
 
+## Live-view experiments
+
+A few settings exist only to test ideas about cameras that will not play
+([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)):
+[`send_liveview_token`](CONFIGURATION.md#send_liveview_token),
+[`liveview_stats`](CONFIGURATION.md#liveview_stats) and
+[`blink_user_agent`](CONFIGURATION.md#blink_user_agent). Under the debug
+switch, the **Report a problem** card has a **Live-view experiments** section
+with a menu for each one, so you do not need YAML, a mounted volume or SSH to
+try them. Change them only when an issue asks you to.
+
+A change applies from the next live view, without a restart or a new sign-in.
+It is saved as `liveview-experiments.json` next to the Blink auth file, so it
+survives restarts and updates. A setting changed here takes priority over the
+add-on options or `config.json`. The environment report marks it
+`# set from the dashboard`, and the proxy log says so each time it starts.
+Choosing the configured value again, or selecting **Back to the
+configuration**, removes the override.
+
+Only Home Assistant administrators see the section, and changing a setting
+needs the proxy's API token.
+
 ## Home Assistant stopped retrying a camera that never played
 
 Home Assistant retries a failed camera stream for as long as the stream
