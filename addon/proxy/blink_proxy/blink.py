@@ -217,6 +217,11 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
         self._opened_at: float | None = None
         self._first_video_at: float | None = None
         self._video_bytes = 0
+        # The IMMI header's sequence on a video packet is the frame's timestamp
+        # in milliseconds from the start of the session (not wall-clock time):
+        # about 42 apart at 24 fps, the same value across one frame's packets. A healthy session moves it within a second; in #97
+        # failing sessions kept it at 0, still sending the first picture.
+        self._video_clock_ms = 0
 
     @property
     def _label(self) -> str:
@@ -238,6 +243,10 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             f"{elapsed:.1f}s after it opened; the first video arrived "
             f"{first:.1f}s in and {self._video_bytes} bytes came in all"
         )
+        if self._video_clock_ms:
+            summary += f", with video timestamps up to {self._video_clock_ms / 1000:.1f}s"
+        else:
+            summary += ", all of it for the first picture"
         if self.stats_mode != "zero":
             # Only when changed, so a default line reads as it always has, and
             # an experiment's line says which experiment it was (#97).
@@ -439,7 +448,9 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                         "Skipping unsupported IMMI msgtype %d (%d bytes, prefix=%s)",
                         msgtype,
                         len(payload),
-                        payload[:16].hex(" "),
+                        # Short control messages whole: msgtype 19's 26 bytes
+                        # end past the first 16 (#97).
+                        payload[:64].hex(" "),
                     )
                     continue
 
@@ -455,6 +466,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 if self._first_video_at is None:
                     self._first_video_at = time.monotonic()
                 self._video_bytes += len(payload)
+                self._video_clock_ms = max(self._video_clock_ms, sequence)
                 self._frame_counter.push(payload)
 
                 # Nothing comes back while the guard is still finding out

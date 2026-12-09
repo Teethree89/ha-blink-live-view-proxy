@@ -291,6 +291,31 @@ def test_poll_finished_command() -> None:
     check(calls == ["status", "done:42"], "a finished command ends polling without waiting")
 
 
+def test_summary_says_how_far_the_camera_got() -> None:
+    print("the summary and the video timestamps (#97)")
+
+    async def go(sequences: list[int]) -> str:
+        stream = new_stream()
+        reader = asyncio.StreamReader()
+        for sequence in sequences:
+            payload = ts_packets(7)
+            reader.feed_data(
+                b"\x00" + sequence.to_bytes(4, "big") + len(payload).to_bytes(4, "big") + payload
+            )
+        reader.feed_eof()
+        stream.target_reader = reader
+        stream.target_writer = FakeWriter()
+        stream.clients = [FakeWriter()]
+        await stream.recv()
+        return stream._session_summary()
+
+    stuck = asyncio.run(go([0, 0, 0]))
+    check("all of it for the first picture" in stuck, "a session that never left frame 0 says so")
+    moving = asyncio.run(go([0, 41, 83, 12006, 125]))
+    check("video timestamps up to 12.0s" in moving, "a moving session reports the furthest timestamp reached")
+    check("first picture" not in moving, "and does not claim it was stuck")
+
+
 def test_command_done_answer_is_logged() -> None:
     print("mark_command_done() and Blink's answer (#107)")
 
@@ -351,6 +376,7 @@ def main() -> int:
     test_poll_wakes_when_connection_is_lost()
     test_poll_reports_523()
     test_poll_finished_command()
+    test_summary_says_how_far_the_camera_got()
     test_command_done_answer_is_logged()
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:
