@@ -1,11 +1,9 @@
 """Motion and last_record come from Blink's v4 media list (#98).
 
-blinkpy 0.25.9 sets each camera's motion_detected and last_record in
-BlinkSyncModule.check_new_videos, from GET /api/v1/accounts/{id}/media/changed.
-Blink stopped returning new clips there (#92), so motion sensors never turned
-on. The proxy points that call at the v4 list. These tests run blinkpy's own
-check_new_videos and BlinkCamera.update_images against a faked Blink HTTP
-layer. Run from the repo root:
+BlinkPy sets each camera's motion_detected and last_record from its cloud clip
+list. These tests run BlinkPy's check_new_videos and BlinkCamera.update_images
+with the proxy's deleted-clip filter and a faked Blink HTTP layer. Run from the
+repo root:
 
     python tests/test_motion_clips.py
 """
@@ -50,11 +48,10 @@ def stamp(seconds_ago: int) -> str:
 
 
 class FakeHttp:
-    """Answers the v4 POST and the old media/changed GET."""
+    """Answers the v4 POST and records requests."""
 
-    def __init__(self, v4: Any, v1: Any = None) -> None:
+    def __init__(self, v4: Any) -> None:
         self.v4 = v4
-        self.v1 = v1 if v1 is not None else {"media": []}
         self.posts: list[str] = []
         self.gets: list[str] = []
 
@@ -64,7 +61,7 @@ class FakeHttp:
 
     async def http_get(self, blink: Any, url: str, **_kwargs: Any) -> Any:
         self.gets.append(url)
-        return self.v1
+        return {"media": []}
 
 
 def build(armed: bool = True) -> tuple[BlinkSyncModule, BlinkCamera]:
@@ -82,11 +79,11 @@ def build(armed: bool = True) -> tuple[BlinkSyncModule, BlinkCamera]:
 
 
 async def run_check(fake: FakeHttp, armed: bool = True):
-    originals = (blink_api.http_post, blink_api.http_get, blink_api.request_videos)
+    originals = (blink_api.http_post, blink_api.http_get, BlinkSyncModule.is_new_cloud_video)
     blink_api.http_post = fake.http_post
     blink_api.http_get = fake.http_get
     try:
-        clips_module.install_motion_clip_patch()
+        clips_module.install_motion_clip_filter()
         sync, camera = build(armed)
         await sync.check_new_videos()
 
@@ -97,7 +94,7 @@ async def run_check(fake: FakeHttp, armed: bool = True):
         await camera.update_images({"thumbnail": None})
         return sync, camera
     finally:
-        blink_api.http_post, blink_api.http_get, blink_api.request_videos = originals
+        blink_api.http_post, blink_api.http_get, BlinkSyncModule.is_new_cloud_video = originals
 
 
 def test_new_v4_clip_sets_motion() -> None:
@@ -147,26 +144,25 @@ def test_deleted_clip_is_ignored() -> None:
     check(not camera.motion_detected, "no motion")
 
 
-def test_falls_back_to_media_changed() -> None:
-    print("\nmedia/changed is asked when v4 does not answer")
-    created = stamp(60)
-    fake = FakeHttp(None, v1={"media": [{"device_name": "Front Door", "created_at": created, "media": "/old"}]})
+def test_failed_clip_list_reports_no_motion() -> None:
+    print("\na failed v4 request reports no motion")
+    fake = FakeHttp(None)
     _sync, camera = asyncio.run(run_check(fake))
-    check(any("media/changed" in url for url in fake.gets), "the old endpoint is tried")
-    check(camera.motion_detected is True and camera.last_record == created, "and its clip counts")
+    check(not fake.gets, "the old endpoint is unused")
+    check(not camera.motion_detected, "no motion")
 
 
 def test_install_is_idempotent() -> None:
     print("\ninstalling twice wraps once")
-    original = blink_api.request_videos
+    original = BlinkSyncModule.is_new_cloud_video
     try:
-        clips_module.install_motion_clip_patch()
-        first = blink_api.request_videos
-        clips_module.install_motion_clip_patch()
-        check(blink_api.request_videos is first, "the second install is a no-op")
-        check(first.__wrapped__ is original, "the original is kept for the fallback")
+        clips_module.install_motion_clip_filter()
+        first = BlinkSyncModule.is_new_cloud_video
+        clips_module.install_motion_clip_filter()
+        check(BlinkSyncModule.is_new_cloud_video is first, "the second install is a no-op")
+        check(first.__wrapped__ is original, "BlinkPy decides if a valid clip is new")
     finally:
-        blink_api.request_videos = original
+        BlinkSyncModule.is_new_cloud_video = original
 
 
 def main() -> int:
@@ -175,7 +171,7 @@ def main() -> int:
         test_disarmed_records_clip_without_motion,
         test_old_clip_is_not_motion,
         test_deleted_clip_is_ignored,
-        test_falls_back_to_media_changed,
+        test_failed_clip_list_reports_no_motion,
         test_install_is_idempotent,
     ):
         test()

@@ -130,7 +130,7 @@ and `voluptuous`, both of which Core already ships. Listing them would make
 Home Assistant pip-check them on every setup for no gain, and risks pinning
 against Core.
 
-The proxy's real dependencies — `blinkpy==0.25.9`, `aiohttp`, `certifi` — belong
+The proxy's real dependencies — `blinkpy==0.26.0`, `aiohttp`, `certifi` — belong
 to the proxy, install with the proxy, and must stay out of the integration
 manifest. They run on a different machine in two of the three install paths.
 

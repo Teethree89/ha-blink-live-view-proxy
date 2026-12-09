@@ -43,7 +43,7 @@ ENVIRONMENT_PROXY_VERSION = "0.6.1"
 # The blinkpy pin from proxy/requirements.txt, repeated here so the dashboard
 # can say whether the proxy is running the version this release was tested
 # against. A test keeps the two numbers in step - see tests/test_assets.py.
-REQUIRED_BLINKPY_VERSION = "0.25.9"
+REQUIRED_BLINKPY_VERSION = "0.26.0"
 # The Home Assistant floor, the same number hacs.json enforces at install time.
 MINIMUM_HA_VERSION = "2024.11.0"
 REPOSITORY_URL = "https://github.com/Teethree89/ha-blink-live-view-proxy"

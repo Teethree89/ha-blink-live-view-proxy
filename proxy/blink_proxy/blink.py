@@ -664,12 +664,10 @@ class BlinkClient:
             session=self.session,
             callback=save_auth_callback,
         )
-        # Imported here: clips imports this module. Motion and last_record
-        # come from blinkpy's media/changed call, which Blink stopped
-        # answering with new clips (#98); this points it at the v4 list.
-        from .clips import install_motion_clip_patch
+        # Imported here because clips imports this module.
+        from .clips import install_motion_clip_filter
 
-        install_motion_clip_patch()
+        install_motion_clip_filter()
         # A stalled thumbnail or clip download must not fail the login (#97).
         install_camera_media_guard()
         blink = Blink(refresh_rate=60, session=self.session)

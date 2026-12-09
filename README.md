@@ -188,9 +188,8 @@ Two halves with different needs. The **proxy** is what talks to Blink; the
 
 Its Python dependencies are in [`proxy/requirements.txt`](proxy/requirements.txt):
 `aiohttp`, `certifi`, and [`blinkpy`](https://github.com/fronzbot/blinkpy)
-pinned to an exact version — 0.25.9 is the release that recognises Blink's
-current 2FA challenge, and an older one fails login while still texting you
-a code.
+pinned to 0.26.0, which supports Blink's current two-factor sign-in challenge
+and cloud clip listing.
 
 **The integration**: Home Assistant **2024.11.0 or newer**, installed through
 Marketplace/HACS or copied into `custom_components/`. It adds no Python dependencies of its

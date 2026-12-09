@@ -10,7 +10,7 @@ aiohttp>=3.9
 # Blink's 2FA challenge only as a 412, so the current 202 falls through as
 # "login failed" while the code is texted to you anyway. Read the release notes
 # before moving this.
-blinkpy==0.25.9
+blinkpy==0.26.0
 
 # CA bundle. Python builds on macOS ship without a usable one, and the Blink
 # endpoints are HTTPS, so the proxy builds its SSL context from certifi rather
