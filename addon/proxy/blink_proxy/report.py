@@ -46,17 +46,33 @@ REPORTED_SETTINGS = (
     "ptt_disabled_camera_types",
 )
 
+# BlinkPy logs both JSON and Python dicts. Consume quoted values as a whole,
+# including spaces and escaped quotes in user-assigned names and passwords.
+_PRIVATE_FIELD = (
+    r"id|(?:account|network|sync_module|device|camera|doorbell|client|user|hardware|target)_id"
+    r"|(?:account|network|sync_module|device|camera|doorbell)_name|name"
+    r"|serial(?:_number)?|mac(?:_address)?|(?:player_)?transaction"
+    r"|\w*(?:token|password|passwd|secret|pin|auth_?key)"
+    r"|(?!(?:status_code)\b)\w*code"
+)
+_PRIVATE_VALUE = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s'",{}\[\]<>]+)"""
+
 _REDACTIONS = (
+    (
+        re.compile(rf"""(?i)(\b(?:{_PRIVATE_FIELD})\b['"]?\s*[:=]\s*){_PRIVATE_VALUE}"""),
+        r"\1<redacted>",
+    ),
+    (re.compile(r"""(["'])\d+\1(?=\s*:)"""), r"\1<redacted>\1"),
     (re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+"), "<email>"),
     (re.compile(r"\b(immis?|https?|rtsps?|wss?)://[^\s'\",)]+"), r"\1://<redacted>"),
     (re.compile(r"(?i)\bbearer\s+[^\s'\",}]+"), "Bearer <redacted>"),
     (
         re.compile(
-            r"(?i)\b(\w*(?:token|password|passwd|secret|pin|code|auth_?key))"
-            r"(['\"]?\s*[:=]\s*['\"]?)[^\s'\",}]+"
+            r"""(?i)(/(?:accounts?|networks?|sync_modules?|cameras?|doorbells?)/)\d+[^\s'",)<>]*"""
         ),
-        r"\1\2<redacted>",
+        r"\1<redacted>",
     ),
+    (re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.])"), "<address>"),
     (re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"), "<redacted>"),
 )
 

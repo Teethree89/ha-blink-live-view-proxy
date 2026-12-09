@@ -10,6 +10,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from aiohttp import ClientTimeout
 from blinkpy import api as blink_api
 from blinkpy.sync_module import BlinkSyncModule
 
@@ -200,7 +201,9 @@ class ClipManager:
             response.close()
         return path
 
-    async def open_clip_response(self, clip: dict[str, Any]):
+    async def open_clip_response(
+        self, clip: dict[str, Any], *, timeout: ClientTimeout | None = None
+    ):
         """Return an open HTTP response for the requested Blink clip."""
         blink = self.client._require_blink()
 
@@ -208,6 +211,21 @@ class ClipManager:
         if item is not None:
             LOGGER.info("Preparing local storage clip %s", item.id)
             await item.prepare_download(blink)
+
+        if timeout is not None:
+            assert clip["source"] == "cloud" and item is None
+            # BlinkPy 0.25.9's http_get drops timeout. Call the same signed-in
+            # Auth.query path explicitly without changing refresh ownership.
+            response = await blink.auth.query(
+                url=clip["url"], headers=blink.auth.header, reqtype="get",
+                stream=True, json_resp=False, timeout=timeout,
+            )
+            if response is None:
+                raise RuntimeError("Blink original did not return a response")
+            if response.status != 200:
+                response.close()
+                raise RuntimeError(f"Blink original returned HTTP {response.status}")
+            return response
 
         response = await blink_api.http_get(
             blink,

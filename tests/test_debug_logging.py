@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import pathlib
 import sys
@@ -30,6 +31,29 @@ from blink_proxy import debuglog, routes  # noqa: E402
 
 CHECKS = 0
 FAILURES: list[str] = []
+BLINK_PAYLOAD = {
+    "account": {"id": 183547296},
+    "networks": {
+        "295837156": {
+            "name": 'Example Person\'s "Home"',
+            "network_id": 396836245,
+            "sync_module_id": 497823654,
+            "camera_id": 573418269,
+            "doorbell_id": 674529381,
+            "client_id": 778123674,
+            "target_id": 881234567,
+            "transaction": "96-PRIVATEtxn",
+            "serial": "G8SXPRIVATE",
+            "thumbnail": "/api/v3/media/accounts/195867432/networks/275349186/catalina/368512947/thumb.jpg",
+        }
+    },
+    "status_code": 523,
+}
+PRIVATE_FIELDS = (
+    "183547296", "295837156", "396836245", "497823654", "573418269",
+    "674529381", "778123674", "881234567", "96-PRIVATEtxn", "Example Person", "G8SXPRIVATE",
+    "195867432", "275349186", "368512947",
+)
 
 
 def check(condition: bool, label: str) -> None:
@@ -72,6 +96,12 @@ def test_redaction() -> None:
     check("12345" not in out and "immedia-semi" not in out, "a request URL, with its account id, is removed")
     out = logged(logger, logging.DEBUG, "Login body {'password': 'hunter2', 'email': 'me@example.com'}")
     check("hunter2" not in out and "me@example.com" not in out, "a password and an e-mail are removed")
+    for structure in (json.dumps(BLINK_PAYLOAD, indent=2), repr(BLINK_PAYLOAD)):
+        out = logged(logger, logging.DEBUG, "response = %s", structure)
+        check(not any(value in out for value in PRIVATE_FIELDS), "Blink payloads hide IDs, serials, names and thumbnail paths")
+        check("status_code" in out and "523" in out, "BLINK status codes are retained")
+    out = logged(logger, logging.DEBUG, "from 192.0.2.17:8123")
+    check("192.0.2.17" not in out and "<address>" in out, "the peer address is removed")
     prefix = bytes(range(0x40, 0x50)).hex(" ")
     out = logged(logger, logging.DEBUG, "Skipping unsupported IMMI msgtype %d (%d bytes, prefix=%s)", 19, 120, prefix)
     check(prefix in out, "a spaced byte prefix survives, which is what the line is for")
@@ -166,6 +196,7 @@ async def test_routes() -> None:
         check(body["log_available"] is False, "the active capture is not ready to copy")
         root.debug("A line from this debug session")
         root.warning("Failed request to https://blink.example/?token=short-token")
+        root.info("network = %s", json.dumps(BLINK_PAYLOAD))
         blinkpy = logging.getLogger("blinkpy.livestream")
         with patch.object(blinkpy, "propagate", True):
             blinkpy.debug("Field string: %s", "short-auth-field")
@@ -179,6 +210,8 @@ async def test_routes() -> None:
         check(response.status == 200 and response.headers.get("Cache-Control") == "no-store", "returns a non-cacheable capture")
         check("A line from this debug session" in log and "A line after stopping" not in log, "the capture only covers the debug window")
         check("Failed request to https://<redacted>" in log and "short-token" not in log, "the copy redacts warnings as well")
+        check("network =" in log and not any(value in log for value in PRIVATE_FIELDS),
+              "downloaded logs redact private fields in INFO payloads")
         check("omitted" in log and "short-auth-field" not in log, "the copy omits live-view auth fields")
     finally:
         await client.close()

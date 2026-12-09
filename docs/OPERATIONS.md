@@ -200,10 +200,12 @@ The lines also go to the proxy's own log. Use the add-on's **Log** tab,
 the service log, including lines older than the dashboard capture.
 
 Debug lines are redacted before they are written, by the same rules as the
-environment report: credentials, tokens, URLs, account ids, e-mail addresses
-and long opaque strings are removed. The fields blinkpy logs while building the
-live-view connection's sign-in header are left out entirely. Still, read what
-you paste. INFO lines and above are written as they always were.
+environment report. The rules cover credentials, tokens, URLs, e-mail
+addresses, IPv4 addresses, and private fields such as Blink serial numbers,
+IDs, and names in structured payloads. The fields BlinkPy logs while building
+the live-view connection's sign-in header are left out entirely.
+The downloadable capture applies redaction at every log level. Review it
+before sharing.
 
 The switch needs the proxy's API token, and only Home Assistant administrators
 see it. Home Assistant's own side has its own switch: **Enable debug logging**

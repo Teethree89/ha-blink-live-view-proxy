@@ -193,6 +193,9 @@ jobs:
       - name: Cloud clip listing tests
         run: python tests/test_cloud_clips.py
 
+      - name: Bounded cold cloud original tests
+        run: python tests/test_cold_cloud_original.py
+
       - name: Motion clip tests
         run: python tests/test_motion_clips.py
 
