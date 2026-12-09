@@ -72,6 +72,11 @@ schema:
   # starts and then trickles (#97). Optional and absent from `options:`.
   # Write "off" quoted: YAML reads a bare off as false, which this rejects.
   liveview_stats: list(zero|frames|off)?
+  # Which client the proxy says it is on its calls to Blink: "default" (no
+  # User-Agent of its own, as always) or "app" (the Blink app's, as BlinkPy sends
+  # it for token refresh). An experiment for the same cameras (#97). Optional
+  # and absent from `options:`.
+  blink_user_agent: list(default|app)?
 ports:
   8088/tcp: null
 ports_description:

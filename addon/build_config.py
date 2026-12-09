@@ -52,5 +52,8 @@ for key in ("hls_keyframe_segments", "send_liveview_token"):
 if options.get("liveview_stats") in ("zero", "frames", "off"):
     config["liveview_stats"] = options["liveview_stats"]
 
+if options.get("blink_user_agent") in ("default", "app"):
+    config["blink_user_agent"] = options["blink_user_agent"]
+
 json.dump(config, sys.stdout, indent=2)
 print()

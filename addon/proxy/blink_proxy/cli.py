@@ -92,6 +92,8 @@ async def command_probe(args: argparse.Namespace) -> int:
         config["send_liveview_token"] = False
     if args.liveview_stats != "config":
         config["liveview_stats"] = args.liveview_stats
+    if args.blink_user_agent != "config":
+        config["blink_user_agent"] = args.blink_user_agent
     client = BlinkClient(config, base, args.pin)
     bytes_seen = 0
     packets_seen = 0
@@ -255,6 +257,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("config", "zero", "frames", "off"),
         default="config",
         help="Override what the once-a-second latency-stats report says (#97)",
+    )
+    probe.add_argument(
+        "--blink-user-agent",
+        choices=("config", "default", "app"),
+        default="config",
+        help="Override which client the proxy says it is to Blink (#97)",
     )
     probe.set_defaults(func=command_probe)
 

@@ -60,7 +60,18 @@ def save_json_file(path: Path, data: dict[str, Any]) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp_name)
 
-def create_client_session() -> ClientSession:
-    """Create an aiohttp session with certifi roots for macOS Python builds."""
+def blink_app_user_agent() -> str:
+    """The Blink app's User-Agent, as BlinkPy sends it for token refresh."""
+    from blinkpy.helpers.constants import OAUTH_TOKEN_USER_AGENT
+
+    return OAUTH_TOKEN_USER_AGENT
+
+
+def create_client_session(user_agent: str | None = None) -> ClientSession:
+    """Create an aiohttp session with certifi roots for macOS Python builds.
+
+    user_agent, when given, goes on every request that does not set its own.
+    """
     ssl_context = ssl.create_default_context(cafile=certifi.where())
-    return ClientSession(connector=TCPConnector(ssl=ssl_context))
+    headers = {"User-Agent": user_agent} if user_agent else None
+    return ClientSession(connector=TCPConnector(ssl=ssl_context), headers=headers)

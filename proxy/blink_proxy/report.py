@@ -32,6 +32,7 @@ MAX_MESSAGE_CHARS = 600
 REPORTED_SETTINGS = (
     "send_liveview_token",
     "liveview_stats",
+    "blink_user_agent",
     "prefer_v6_liveview",
     "audio_wait_seconds",
     "hls_keyframe_segments",

@@ -290,7 +290,7 @@ async def test_blink_client_persistence() -> None:
             return True
 
     blink_module.Auth, blink_module.Blink = FakeAuth, FakeBlink
-    blink_module.create_client_session = lambda: FakeSession()
+    blink_module.create_client_session = lambda *_args: FakeSession()
     try:
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
