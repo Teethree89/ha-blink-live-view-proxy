@@ -322,6 +322,9 @@ the add-on log shows as a `Blink reset the live-view connection …` line with
 only a few kilobytes per second
 ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
 
+You can also change it from the dashboard without editing anything. See
+[Live-view experiments](OPERATIONS.md#live-view-experiments).
+
 ### `liveview_stats`
 
 While a live view plays, the proxy sends Blink a keep-alive every ten seconds
@@ -353,6 +356,9 @@ reads a bare `off` as false, and the add-on rejects it. Remove the line to go ba
 `probe` command takes `--liveview-stats` to try a mode without changing the
 config.
 
+You can also change it from the dashboard without editing anything. See
+[Live-view experiments](OPERATIONS.md#live-view-experiments).
+
 ### `blink_user_agent`
 
 Which client the proxy says it is on its calls to Blink. Sign-in, the
@@ -375,6 +381,9 @@ On the add-on it is optional and not shown by default. Add
 `blink_user_agent: app` in the add-on's Configuration, "Edit in YAML", and
 restart the add-on. Remove the line to go back to the default. The `probe`
 command takes `--blink-user-agent` to try it without changing the config.
+
+You can also change it from the dashboard without editing anything. See
+[Live-view experiments](OPERATIONS.md#live-view-experiments).
 
 ## Push-to-Talk
 

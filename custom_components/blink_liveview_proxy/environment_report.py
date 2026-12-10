@@ -215,7 +215,13 @@ def render(facts: dict[str, Any]) -> str:
     settings = proxy.get("settings") or {}
     if settings:
         lines += ["#### Proxy settings that affect live view", "", "```yaml"]
-        lines += [f"{key}: {_yaml(value)}" for key, value in settings.items()]
+        # Settings changed from the panel's live-view experiments win over the
+        # configuration; say so, or a report would contradict the YAML (#97).
+        overridden = set(proxy.get("experiments_overridden") or [])
+        lines += [
+            f"{key}: {_yaml(value)}" + ("  # set from the dashboard" if key in overridden else "")
+            for key, value in settings.items()
+        ]
         lines += ["```", ""]
 
     checks = [c for c in facts.get("checks") or [] if c.get("state") != "ok"]

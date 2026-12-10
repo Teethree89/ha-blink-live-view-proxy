@@ -63,6 +63,7 @@ from .devices import (
     set_sync_armed,
     snap_picture,
 )
+from .experiments import ExperimentStore, apply_user_agent
 from .hls import HlsManager
 from .liveview_cache import ensure_last_liveview_mp4, find_last_liveview
 from .ptt import liveview_session_key, ptt_handler
@@ -326,9 +327,14 @@ async def report_handler(request: web.Request) -> web.Response:
             "sessions": list(recent.sessions) if recent else [],
             "problems": list(recent.problems) if recent else [],
             "debug_logging": _debug_state(),
+            "experiments_overridden": _experiments_overridden(request.app),
         },
         headers={"Cache-Control": "no-store"},
     )
+
+def _experiments_overridden(app: web.Application) -> list[str]:
+    experiments = app.get("experiments")
+    return experiments.state()["overridden"] if experiments is not None else []
 
 def _debug_state() -> dict[str, Any]:
     switch = debuglog.debug_switch()
@@ -367,6 +373,38 @@ async def debug_logging_set_handler(request: web.Request) -> web.Response:
         if body["enabled"]
         else switch.turn_off()
     )
+    return web.json_response(state, headers={"Cache-Control": "no-store"})
+
+async def liveview_experiments_handler(request: web.Request) -> web.Response:
+    """The live-view experiments, as set and as configured (#97)."""
+    check_authorized(request)
+    return web.json_response(
+        request.app["experiments"].state(), headers={"Cache-Control": "no-store"}
+    )
+
+async def liveview_experiments_set_handler(request: web.Request) -> web.Response:
+    """Change live-view experiments, or reset them to the configuration.
+
+    Header-authenticated, like the debug switch: it changes how the proxy talks
+    to Blink, which a pasted link must not be able to do.
+    """
+    check_header_authorized(request, "Live-view experiments")
+    if request.content_length is not None and request.content_length > 4096:
+        raise web.HTTPRequestEntityTooLarge(max_size=4096, actual_size=request.content_length)
+    try:
+        body = await request.json()
+    except ValueError as err:
+        raise web.HTTPBadRequest(text="Body must be JSON\n") from err
+    store = request.app["experiments"]
+    if isinstance(body, dict) and body.get("reset") is True:
+        state = store.reset()
+    elif isinstance(body, dict) and isinstance(body.get("set"), dict) and body["set"]:
+        try:
+            state = store.update(body["set"])
+        except ValueError as err:
+            raise web.HTTPBadRequest(text=f"{err}\n") from err
+    else:
+        raise web.HTTPBadRequest(text='Body must be {"set": {name: value}} or {"reset": true}\n')
     return web.json_response(state, headers={"Cache-Control": "no-store"})
 
 async def update_handler(request: web.Request) -> web.Response:
@@ -1191,6 +1229,12 @@ async def make_app(
     app["hls_manager"] = hls_manager
     app["proxy_token"] = proxy_token
     app["config"] = config
+    experiments = ExperimentStore.for_config(config, config_base)
+    experiments.on_change = lambda: apply_user_agent(
+        getattr(app["client"], "session", None), config
+    )
+    experiments.load()
+    app["experiments"] = experiments
     app["liveview_cache_dir"] = resolve_path(config["liveview_cache_dir"], config_base)
     app["last_liveviews"] = last_liveviews
     app["mpegts_cooldowns"] = {}
@@ -1209,6 +1253,7 @@ async def make_app(
     def activate_client(client) -> None:
         app["client"] = client
         broker.client = client
+        apply_user_agent(getattr(client, "session", None), config)
 
     auth_controller = AuthenticationController(
         config,
@@ -1237,6 +1282,8 @@ async def make_app(
     app.router.add_get("/report", report_handler)
     app.router.add_get("/debug-logging", debug_logging_handler)
     app.router.add_post("/debug-logging", debug_logging_set_handler)
+    app.router.add_get("/liveview-experiments", liveview_experiments_handler)
+    app.router.add_post("/liveview-experiments", liveview_experiments_set_handler)
     app.router.add_get("/auth/status", auth_status_handler)
     app.router.add_post("/auth/login", auth_login_handler)
     app.router.add_post("/auth/pin", auth_pin_handler)

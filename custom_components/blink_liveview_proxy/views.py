@@ -85,6 +85,7 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(BlinkLiveviewProxyPanelDiagnosticsView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelReportView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelDebugView(hass))
+    hass.http.register_view(BlinkLiveviewProxyPanelExperimentsView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelSettingsView(hass))
     hass.http.register_view(BlinkLiveviewProxyControlsView(hass))
     hass.http.register_view(BlinkLiveviewProxyLastLiveviewInfoView(hass))
@@ -3729,6 +3730,67 @@ class BlinkLiveviewProxyPanelDebugView(HomeAssistantView):
             minutes = 30
         try:
             state = await self._client().async_set_debug_logging(body["enabled"], minutes)
+        except Exception as err:  # noqa: BLE001 - redact all upstream details
+            return self._failure(err)
+        return web.json_response({"supported": True, **state}, headers=AUTH_VIEW_HEADERS)
+
+
+class BlinkLiveviewProxyPanelExperimentsView(BlinkLiveviewProxyPanelDebugView):
+    """The live-view experiments, for the panel's Report a problem card (#97).
+
+    Admin only, like the debug switch: these change how the proxy talks to
+    Blink. The proxy validates the values; this view only passes them along.
+    """
+
+    url = "/api/blink_liveview_proxy/panel/experiments"
+    name = "api:blink_liveview_proxy:panel_experiments"
+
+    @staticmethod
+    def _failure(err: Exception) -> web.Response:
+        status = err.status if isinstance(err, ProxyConnectionError) else None
+        if status == 404:
+            message = "This proxy is older than the live-view experiments. Update the add-on or proxy."
+        elif status == 503:
+            message = "The proxy runs without an API token, and the experiments need one."
+        elif status == 400:
+            message = "The proxy did not accept that setting."
+        elif isinstance(err, ProxyAuthError):
+            message = "The proxy refused Home Assistant's token."
+        else:
+            message = "Home Assistant could not reach the proxy."
+        return web.json_response(
+            {"supported": status != 404, "message": message},
+            status=502,
+            headers=AUTH_VIEW_HEADERS,
+        )
+
+    @require_admin
+    async def get(self, request: web.Request) -> web.Response:
+        try:
+            state = await self._client().async_get_experiments()
+        except Exception as err:  # noqa: BLE001 - redact all upstream details
+            return self._failure(err)
+        return web.json_response({"supported": True, **state}, headers=AUTH_VIEW_HEADERS)
+
+    @require_admin
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        valid = isinstance(body, dict) and (
+            body.get("reset") is True
+            or (isinstance(body.get("set"), dict) and bool(body["set"]))
+        )
+        if not valid:
+            return web.json_response(
+                {"message": 'Body must be {"set": {name: value}} or {"reset": true}'},
+                status=400,
+                headers=AUTH_VIEW_HEADERS,
+            )
+        request_body = {"reset": True} if body.get("reset") is True else {"set": body["set"]}
+        try:
+            state = await self._client().async_set_experiments(request_body)
         except Exception as err:  # noqa: BLE001 - redact all upstream details
             return self._failure(err)
         return web.json_response({"supported": True, **state}, headers=AUTH_VIEW_HEADERS)
