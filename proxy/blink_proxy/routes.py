@@ -323,7 +323,10 @@ async def report_handler(request: web.Request) -> web.Response:
             "environment": _environment(config),
             "auth_state": request.app["auth_controller"].state,
             "settings": report.settings_summary(config),
-            "cameras": report.camera_rows(request.app.get("client")),
+            "cameras": [
+                {**row, "last_liveview": _last_session(request.app, str(row.get("slug")))}
+                for row in report.camera_rows(request.app.get("client"))
+            ],
             "sessions": list(recent.sessions) if recent else [],
             "problems": list(recent.problems) if recent else [],
             "debug_logging": _debug_state(),
@@ -936,12 +939,17 @@ async def last_liveview_info_handler(request: web.Request) -> web.Response:
     last = find_last_liveview(request.app, slug)
     cooldown_until = request.app["mpegts_cooldowns"].get(slug, 0)
     cooldown_remaining = max(0, int(cooldown_until - time.monotonic()))
+    # How the last session with Blink went, whatever the cached file says:
+    # the player asks after a failure, to tell a slow download (E-012) from
+    # its own guess (#97).
+    session = _last_session(request.app, slug)
     if not last:
         return web.json_response(
             {
                 "available": False,
                 "slug": slug,
                 "cooldown_remaining": cooldown_remaining,
+                "last_session": session,
             }
         )
 
@@ -954,9 +962,15 @@ async def last_liveview_info_handler(request: web.Request) -> web.Response:
             "download_url": f"/cameras/{slug}/last-liveview.ts",
             "mp4_download_url": f"/cameras/{slug}/last-liveview.mp4",
             "cooldown_remaining": cooldown_remaining,
+            "last_session": session,
         }
     )
     return web.json_response(payload)
+
+def _last_session(app: web.Application, slug: str) -> dict[str, Any] | None:
+    broker = app.get("broker")
+    outcomes = getattr(broker, "outcomes", None)
+    return outcomes.get(slug) if isinstance(outcomes, dict) else None
 
 async def last_liveview_download_handler(request: web.Request) -> web.FileResponse:
     check_authorized(request)

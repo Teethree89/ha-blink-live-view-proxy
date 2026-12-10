@@ -26,6 +26,12 @@ supports these cameras.
 
 Only the v2 speaker volume route has no blinkpy function at all.
 
+Doorbells are a third kind. They are not cameras on the classic route, which
+answers them 404 (#115), and blinkpy has no doorbell config call. The Blink app
+reads ``/api/v1/accounts/{a}/networks/{n}/doorbells/{id}/config``, which
+carries the temperature and signal strengths but no night vision
+(fronzbot/blinkpy#638). So a doorbell offers its temperature and nothing to set.
+
 The lamp is the other exception, for a different reason. blinkpy's
 ``request_floodlight`` builds the right route, but Blink answers it 307 "system
 is busy" for as long as any live view is open on the camera, and the Controls
@@ -55,6 +61,9 @@ FLOODLIGHT_TYPES = {"superior"}
 # is audibly louder or quieter for it. The camera reads it at session setup, so
 # a change lands on the next stream rather than the one playing.
 SPEAKER_TYPES = {"catalina", "xt2"}
+# Video Doorbell (lotus), Video Doorbell 2nd Gen (tulip), Battery Doorbell 2K+
+# (orchid). See the module docstring and #115.
+DOORBELL_TYPES = {"lotus", "orchid", "tulip"}
 NIGHT_VISION_CODES = {0: "off", 1: "on", 2: "auto"}
 NIGHT_VISION_WORDS = {"off", "on", "auto"}
 LAMP_BRIGHTNESS_RANGE = (1, 10)
@@ -165,9 +174,11 @@ class DeferredControls:
 def capabilities(product_type: str) -> dict[str, bool]:
     """Say which controls a camera of this product type can offer."""
     floodlight = product_type.casefold() in FLOODLIGHT_TYPES
+    doorbell = product_type.casefold() in DOORBELL_TYPES
     return {
         "flood_light": floodlight,
-        "night_vision": True,
+        # Nothing a doorbell answers carries night vision, to read or to set.
+        "night_vision": not doorbell,
         "brightness": floodlight,
         # The floodlight has no thermometer; every battery and plug-in camera does.
         "temperature": not floodlight,
@@ -248,6 +259,15 @@ def read_state(
         }
         return state
 
+    if product_type in DOORBELL_TYPES:
+        document = config.get("doorbell", config) if isinstance(config, dict) else {}
+        document = document if isinstance(document, dict) else {}
+        try:
+            state["temperature_f"] = int(round(float(document.get("temp"))))
+        except (TypeError, ValueError):
+            state["temperature_f"] = None
+        return state
+
     camera = _standard_camera(config)
     state["night_vision"] = _night_vision_word(camera.get("illuminator_enable"))
     if caps["volume"]:
@@ -283,6 +303,8 @@ def validate_changes(row: dict[str, Any], changes: Any) -> dict[str, Any]:
                 raise ControlError("flood_light must be true or false")
             clean[key] = value
         elif key == "night_vision":
+            if not caps["night_vision"]:
+                raise ControlError("This camera's night vision cannot be set from here")
             word = _night_vision_word(value)
             if word is None:
                 raise ControlError("night_vision must be auto, on, or off")
@@ -419,6 +441,17 @@ async def fetch_state(
     if _product_type(row) in FLOODLIGHT_TYPES:
         owl_config = await blink_api.request_get_config(
             blink, network, camera_id, product_type="owl"
+        )
+    elif _product_type(row) in DOORBELL_TYPES:
+        config = await blink_api.http_get(
+            blink,
+            f"{blink.urls.base_url}/api/v1/accounts/{blink.account_id}"
+            f"/networks/{network}/doorbells/{camera_id}/config",
+        )
+        LOGGER.debug(
+            "Doorbell config for %s: %s",
+            row.get("slug"),
+            sorted(config) if isinstance(config, dict) else type(config).__name__,
         )
     else:
         config = await blink_api.request_camera_info(blink, network, camera_id)

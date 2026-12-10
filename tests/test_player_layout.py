@@ -271,7 +271,14 @@ def test_failure_codes() -> None:
     used = set(re.findall(r'"(E-\d{3}[a-z]?)"', rest))
     check(len(defined) == len(set(defined)), "no code is defined twice")
     check(used <= set(defined), f"every code raised is defined: {sorted(used - set(defined))}")
-    check(set(defined) <= used, f"every code defined is raised: {sorted(set(defined) - used)}")
+    # E-012 is raised by the proxy and comes back with the diagnostics answer,
+    # so the page shows it from data.code rather than naming it (#97).
+    trace = (ROOT / "custom_components/blink_liveview_proxy/liveview_trace.py").read_text()
+    from_server = {"E-012"}
+    check('SLOW_DOWNLOAD_CODE = "E-012"' in trace and "failureMessage(data.code" in rest,
+          "E-012 comes from the integration and the page shows it")
+    check(set(defined) <= used | from_server,
+          f"every code defined is raised: {sorted(set(defined) - used - from_server)}")
 
     docs = (ROOT / "docs/OPERATIONS.md").read_text()
     dialog = (ROOT / "custom_components/blink_liveview_proxy/frontend/blink-liveview-dialog.js").read_text()

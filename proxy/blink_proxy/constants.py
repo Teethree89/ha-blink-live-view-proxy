@@ -176,3 +176,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "blink_user_agent": "default",
     "cameras": {},
 }
+
+# A live view whose video comes in slower than this, and that never gets past
+# the camera's first picture, is reported as E-012: too slow a download (#97).
+# Failing sessions there ran at 4-17 KB/s; healthy ones at 150-330 KB/s by day,
+# and a catalina at night at about 50 KB/s. Blink's relay gave up 8-12 s in.
+# Slow alone is not enough: the video must also be stuck on its first picture.
+SLOW_LIVEVIEW_KBPS = 32
+# The video has to have been arriving for this long before the rate means
+# anything: the first picture's packets can come in one burst.
+SLOW_LIVEVIEW_MIN_SECONDS = 2.0
+SLOW_LIVEVIEW_CODE = "E-012"

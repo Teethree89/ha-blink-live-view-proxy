@@ -195,7 +195,7 @@ def render(facts: dict[str, Any]) -> str:
     lines += ["#### Cameras", ""]
     if cameras:
         lines += _table(
-            ["Camera", "Model (product type)", "Camera type", "Firmware", "Push-to-talk", "HA preload stream"],
+            ["Camera", "Model (product type)", "Camera type", "Firmware", "Push-to-talk", "HA preload stream", "Last live view"],
             [
                 [
                     c.get("name"),
@@ -204,6 +204,7 @@ def render(facts: dict[str, Any]) -> str:
                     c.get("firmware"),
                     c.get("ptt_supported"),
                     c.get("preload_stream"),
+                    _last_liveview_cell(c.get("last_liveview")),
                 ]
                 for c in cameras
             ],
@@ -249,6 +250,26 @@ def render(facts: dict[str, Any]) -> str:
         "None recorded since Home Assistant started.",
     )
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _last_liveview_cell(session: Any) -> str:
+    """How fast the camera's last live view came in, since the proxy started.
+
+    The speed is the one number that told #97 apart: about 5 KB/s on a host
+    whose downloads were throttled, 150-330 KB/s once they were not.
+    """
+    if not isinstance(session, dict):
+        return "none yet"
+    kbps = session.get("kbps")
+    if not isinstance(kbps, (int, float)):
+        return "no video" if not session.get("video_bytes") else "too short to measure"
+    seconds = session.get("video_seconds")
+    reached = (
+        f"video to {seconds:.1f}s" if isinstance(seconds, (int, float)) and seconds
+        else "first picture only"
+    )
+    code = session.get("code")
+    return f"{kbps:.0f} KB/s, {reached}" + (f", {code}" if isinstance(code, str) and code else "")
 
 
 def _yaml(value: Any) -> str:

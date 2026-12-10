@@ -736,6 +736,50 @@ def test_blinkpy_routes() -> None:
     )
 
 
+def test_doorbell() -> None:
+    """Doorbells read their own config route, not the camera one (#115)."""
+    print("doorbells")
+    row = {"slug": "front_door", "name": "Front Door", "id": "9", "network_id": "1",
+           "product_type": "orchid"}
+    caps = cc.capabilities("orchid")
+    check(caps["temperature"] and not caps["night_vision"] and not caps["volume"],
+          "a doorbell offers its temperature and nothing to set")
+    state = cc.read_state(row, {"temp": 64, "illuminator_enable_v2": "auto"}, None)
+    check(state["temperature_f"] == 64 and state["night_vision"] is None,
+          "the temperature comes from the doorbell document")
+    lotus = cc.read_state({**row, "product_type": "lotus"}, {"temp": None}, None)
+    check(lotus["temperature_f"] is None, "a lotus that reports no temperature shows none")
+    try:
+        cc.validate_changes(row, {"night_vision": "off"})
+        check(False, "night vision cannot be set on a doorbell")
+    except cc.ControlError:
+        check(True, "night vision cannot be set on a doorbell")
+
+    gets: list = []
+
+    async def fake_get(blink, url, **_kwargs):
+        gets.append(url)
+        return {"temp": 64}
+
+    async def camera_route(*_args, **_kwargs):
+        gets.append("camera route")
+        return None
+
+    class Urls:
+        base_url = "https://rest-test.example"
+
+    class Blink:
+        urls = Urls()
+        account_id = "5"
+
+    cc.blink_api.http_get = fake_get
+    cc.blink_api.request_camera_info = camera_route
+    state = asyncio.run(cc.fetch_state(Blink(), row))
+    check(gets == ["https://rest-test.example/api/v1/accounts/5/networks/1/doorbells/9/config"],
+          "it asks the doorbell route only")
+    check(state["temperature_f"] == 64, "and reads its temperature")
+
+
 def main() -> int:
     test_read_state()
     test_validate()
@@ -746,6 +790,7 @@ def main() -> int:
     test_flush_scheduling()
     test_capability_map()
     test_blinkpy_routes()
+    test_doorbell()
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:
         print("\nfailed:")

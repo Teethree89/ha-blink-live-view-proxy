@@ -116,6 +116,10 @@ class BlinkLiveviewProxyClient:
             json_body={"enabled": enabled, "minutes": minutes},
         )
 
+    async def async_get_last_liveview(self, slug: str) -> dict[str, Any]:
+        """The camera's cached live view, and how its last Blink session went."""
+        return await self._request_json(f"/cameras/{slug}/last-liveview")
+
     async def async_get_experiments(self) -> dict[str, Any]:
         """The live-view experiments, as set and as configured (1.5.5 and later)."""
         return await self._request_json("/liveview-experiments")

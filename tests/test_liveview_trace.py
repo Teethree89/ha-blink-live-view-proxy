@@ -638,6 +638,62 @@ async def scenario_settings() -> None:
           "and never on the MPEG-TS path")
 
 
+async def scenario_slow_download() -> None:
+    print("\nthe proxy saw a slow download: E-012 wins over the player's guess (#97)")
+    ADDON.clear()
+    original = views._client
+    started = time.time() - 20
+    session: dict[str, Any] = {
+        "opened_at": started + 1, "ended_at": started + 11, "seconds": 10.2,
+        "first_video_seconds": 6.6, "video_bytes": 56588, "kbps": 6.1,
+        "video_seconds": 0.0, "code": "E-012",
+    }
+
+    async def last_liveview(_slug: str) -> dict[str, Any]:
+        return {"available": True, "last_session": session}
+
+    views._client = lambda _hass: types.SimpleNamespace(
+        _session=types.SimpleNamespace(post=lambda *a, **k: RefusingPost()),
+        proxy_url=lambda path, query=None: path,
+        auth_headers=lambda: {},
+        async_get_last_liveview=last_liveview,
+    )
+    try:
+        hass = FakeHass()
+        async with TestClient(TestServer(build_app(hass))) as client:
+            result = await diagnose(client, {"code": "E-008", "transport": "mse",
+                                             "started_at": started * 1000})
+            check(result.get("code") == "E-012" and result.get("detail") == "6 KB/s",
+                  "the answer tells the player E-012 and the speed", result)
+            check("about 6 KB/s" in result["verdict"] and "proxy runs on" in result["verdict"],
+                  "the verdict names the speed and where to look", result["verdict"])
+            check("Code: E-012 (the player saw E-008)" in result["report"],
+                  "the report keeps the player's own code", result["report"])
+            check("Blink session (proxy): about 6 KB/s" in result["report"],
+                  "and has the proxy's line about the session", result["report"])
+
+            old = await diagnose(client, {"code": "E-008", "transport": "mse",
+                                          "started_at": (started - 600) * 1000})
+            check("code" not in old and "E-012" not in old["report"],
+                  "a session from another attempt is not blamed", old)
+
+            session["code"] = None
+            session["kbps"] = 330.0
+            healthy = await diagnose(client, {"code": "E-004", "transport": "mse",
+                                              "started_at": started * 1000})
+            check("code" not in healthy and "Blink session (proxy): about 330 KB/s" in healthy["report"],
+                  "a fast session is reported, without E-012", healthy)
+    finally:
+        views._client = original
+
+    blink_session_for = trace_mod.blink_session_for
+    now = time.time()
+    check(blink_session_for(None, {"started_at": now * 1000}) is None, "no session, nothing")
+    check(blink_session_for({"opened_at": now}, {}) is None, "no player start time, nothing")
+    check(blink_session_for({"opened_at": now - 3600}, {"started_at": (now - 3600) * 1000}, now) is None,
+          "an hour-old session is too old to trust")
+
+
 async def run_all() -> None:
     await scenario_issue_91()
     await scenario_refused_playlist()
@@ -647,6 +703,7 @@ async def run_all() -> None:
     await scenario_history()
     await scenario_settings()
     await scenario_no_token_cannot_plant()
+    await scenario_slow_download()
 
 
 def main() -> int:

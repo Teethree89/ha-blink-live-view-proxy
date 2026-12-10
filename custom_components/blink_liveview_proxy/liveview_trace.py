@@ -497,6 +497,63 @@ def _client_lines(events: list[Any]) -> list[str]:
     return lines
 
 
+# The proxy's cause code for a live view whose video came from Blink too
+# slowly to finish the first picture (#97). The player's codes say what the
+# browser saw; this one comes from the proxy and wins over them.
+SLOW_DOWNLOAD_CODE = "E-012"
+
+
+def blink_session_for(
+    session: Any, client: dict[str, Any], now: float | None = None
+) -> dict[str, Any] | None:
+    """The proxy's record of the Blink session behind this player's attempt.
+
+    The proxy keeps only each camera's last session, so it is believed only
+    when it opened within two minutes of the player starting, and only for a
+    report about a failure in the last half hour.
+    """
+    if not isinstance(session, dict):
+        return None
+    opened = session.get("opened_at")
+    started = client.get("started_at") if isinstance(client, dict) else None
+    now = time.time() if now is None else now
+    if not isinstance(opened, (int, float)) or not isinstance(started, (int, float)):
+        return None
+    if abs(opened - started / 1000) > 120 or now - opened > 1800:
+        return None
+    return session
+
+
+def slow_download(session: dict[str, Any] | None) -> bool:
+    return bool(session) and session.get("code") == SLOW_DOWNLOAD_CODE
+
+
+def slow_download_verdict(session: dict[str, Any]) -> str:
+    kbps = session.get("kbps")
+    speed = f"about {kbps:.0f} KB/s" if isinstance(kbps, (int, float)) else "a few KB/s"
+    return (
+        f"Video came from Blink at only {speed} and never got past the first "
+        "picture, so Blink ended the live view. Check the network of the "
+        "machine the proxy runs on"
+    )
+
+
+def blink_session_line(session: dict[str, Any]) -> str:
+    parts = []
+    if isinstance(session.get("kbps"), (int, float)):
+        parts.append(f"about {session['kbps']:.0f} KB/s")
+    if isinstance(session.get("first_video_seconds"), (int, float)):
+        parts.append(f"first video {session['first_video_seconds']:.1f}s in")
+    if isinstance(session.get("video_bytes"), int):
+        parts.append(f"{session['video_bytes']} bytes")
+    if isinstance(session.get("video_seconds"), (int, float)):
+        parts.append(f"video timestamps up to {session['video_seconds']:.1f}s")
+    if isinstance(session.get("seconds"), (int, float)):
+        parts.append(f"ended {session['seconds']:.1f}s after it opened")
+    code = safe_code(session.get("code"))
+    return "Blink session (proxy): " + (", ".join(parts) or "no video") + (f", {code}" if code else "")
+
+
 def build_report(
     server: dict[str, Any] | None,
     client: dict[str, Any],
@@ -504,6 +561,7 @@ def build_report(
     slug: str,
     version: str,
     verdict_text: str | None = None,
+    blink_session: dict[str, Any] | None = None,
 ) -> str:
     """The plain-text report the player copies to the clipboard."""
     client = client if isinstance(client, dict) else {}
@@ -528,6 +586,8 @@ def build_report(
     ]
     if started:
         lines.append(f"First request: {started}")
+    if blink_session:
+        lines.append(blink_session_line(blink_session))
     if client.get("queued"):
         if client.get("unreachable"):
             lines.append("Sent late: the device could not reach Home Assistant when this failed.")

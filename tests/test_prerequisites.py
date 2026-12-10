@@ -178,7 +178,8 @@ def test_integration_update() -> None:
     print("\nintegration currency, read from HACS")
     check(rows()["integration_update"]["state"] == OK, "matching versions pass")
 
-    behind = rows(hacs_update={"found": True, "update_available": True,
+    behind = rows(integration_version="0.6.1",
+                  hacs_update={"found": True, "update_available": True,
                                "installed": "0.6.1", "latest": "0.6.2"})
     check(behind["integration_update"]["state"] == MISSING, "an available update is reported")
     check("0.6.2" in behind["integration_update"]["detail"]
@@ -187,6 +188,32 @@ def test_integration_update() -> None:
     # An out-of-date integration still works. Blocking is for things that stop
     # live view, and this does not.
     check(behind["integration_update"]["required"] is False, "it never blocks")
+
+    # Updated by hand while HACS still tracks it: HACS's installed and latest
+    # are both stale, and the running version is the truth (#97).
+    by_hand = rows(integration_version="1.5.4",
+                   hacs_update={"found": True, "update_available": True,
+                                "installed": "1.4.5", "latest": "1.5.3"})
+    row = by_hand["integration_update"]
+    check(row["state"] == OK, "a hand update newer than HACS's latest is up to date")
+    check("1.5.4" in row["detail"] and "1.5.3" in row["detail"] and "1.4.5" in row["detail"],
+          "and says HACS's record is stale")
+    really_behind = rows(integration_version="1.5.2",
+                         hacs_update={"found": True, "update_available": True,
+                                      "installed": "1.4.5", "latest": "1.5.3"})
+    check(really_behind["integration_update"]["state"] == MISSING
+          and "1.5.2 is installed" in really_behind["integration_update"]["detail"],
+          "behind HACS's latest is still an update, named by the running version")
+    pending = rows(integration_version="1.5.3",
+                   hacs_update={"found": True, "update_available": False,
+                                "installed": "1.5.4", "latest": "1.5.4"})
+    check(pending["integration_update"]["state"] == MISSING
+          and "Restart Home Assistant" in pending["integration_update"]["detail"],
+          "downloaded but not running yet asks for a restart")
+    same = rows(integration_version="1.5.3",
+                hacs_update={"found": True, "update_available": True,
+                             "installed": "1.4.5", "latest": "1.5.3"})
+    check(same["integration_update"]["state"] == OK, "the same as HACS's latest is up to date")
 
     # A hand-copied install has no HACS update entity. That is unknown, not
     # out of date - the integration cannot see any version but its own.

@@ -29,8 +29,12 @@ from .liveview_trace import (
     ReportLog,
     build_report,
     history,
+    SLOW_DOWNLOAD_CODE,
+    blink_session_for,
     playlist_segment_count,
     safe_code,
+    slow_download,
+    slow_download_verdict,
     suggests_warm_up,
     valid_session,
     verdict,
@@ -2173,6 +2177,10 @@ const FAILURES = {{
   // HLS: the page's warm-up request was refused, so there is no stream to
   // play. Said at once, with the status, instead of after thirty seconds.
   "E-011": "The stream could not be started. Restart to try again.",
+  // From the proxy, not the player: Blink's video came in too slowly to
+  // finish the first picture, and Blink gave up (#97). Shown once the
+  // diagnostics come back, in place of what the player guessed.
+  "E-012": "Video from Blink is arriving too slowly to start. Check the network of the machine the proxy runs on.",
 }};
 
 // The message for a code, with the code and any detail the player gave after
@@ -2472,6 +2480,10 @@ async function prepareDiagnostics() {{
     if (response.ok) {{
       const data = await response.json();
       report = (data && data.report) || "";
+      // The proxy knew the cause (E-012): say that instead of the guess.
+      if (data && data.code && FAILURES[data.code] && generation === diagGeneration) {{
+        statusText.textContent = failureMessage(data.code, data.detail || "");
+      }}
     }}
   }} catch (err) {{
     unreachable = !status;
@@ -3551,11 +3563,25 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
         server = _trace(self.hass).get(session) if valid_session(session) else None
         if server is not None and server.get("slug") != slug:
             server = None
-        report = build_report(
-            server, client, slug=slug, version=await _integration_version(self.hass)
-        )
-        summary = verdict(server, client)
         code = safe_code(client.get("code"))
+        summary = verdict(server, client)
+        reported = client
+        blink_session = await self._blink_session(slug, client)
+        if slow_download(blink_session):
+            # The proxy saw the cause; the player only saw its effect (#97).
+            # The player's own code stays in the report as the detail.
+            reported = {**client, "code": SLOW_DOWNLOAD_CODE,
+                        "detail": f"the player saw {code}" if code else ""}
+            code = SLOW_DOWNLOAD_CODE
+            summary = slow_download_verdict(blink_session)
+        report = build_report(
+            server,
+            reported,
+            slug=slug,
+            version=await _integration_version(self.hass),
+            verdict_text=summary,
+            blink_session=blink_session,
+        )
         LOGGER.warning(
             "Live view for %s failed with %s: %s", slug, code or "no code", summary
         )
@@ -3583,10 +3609,24 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
             "report": report,
         })
         _save_report_log(log, store)
-        return web.json_response(
-            {"verdict": summary, "report": report},
-            headers={"Cache-Control": "no-store"},
-        )
+        answer: dict[str, Any] = {"verdict": summary, "report": report}
+        if code == SLOW_DOWNLOAD_CODE and blink_session:
+            kbps = blink_session.get("kbps")
+            answer["code"] = code
+            answer["detail"] = f"{kbps:.0f} KB/s" if isinstance(kbps, (int, float)) else ""
+        return web.json_response(answer, headers={"Cache-Control": "no-store"})
+
+    async def _blink_session(self, slug: str, client: dict[str, Any]) -> dict[str, Any] | None:
+        """How the proxy's last Blink session for this camera went, if it was this one."""
+        try:
+            info = await asyncio.wait_for(
+                _client(self.hass).async_get_last_liveview(slug), timeout=5
+            )
+        except Exception:  # noqa: BLE001 - an older proxy, or one that is down
+            return None
+        if not isinstance(info, dict):
+            return None
+        return blink_session_for(info.get("last_session"), client)
 
 
 class BlinkLiveviewProxyPanelDiagnosticsView(HomeAssistantView):

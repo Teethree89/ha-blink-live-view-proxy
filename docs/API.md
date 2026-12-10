@@ -305,6 +305,16 @@ controls are held shows their asked-for values and names them in `deferred`.
 
 The MP4 endpoint remuxes the cached MPEG-TS file with `ffmpeg` on demand.
 
+`GET /cameras/{slug}/last-liveview` also returns `last_session`, how the
+camera's last session with Blink went since the proxy started, or `null`. Its
+fields are `opened_at` and `ended_at` (Unix time), `seconds`,
+`first_video_seconds`, `video_bytes`, `kbps` (how fast the video came in,
+measured from the first video packet to the last, or `null` under a second),
+`video_seconds` (how far the video timestamps got), and `code`. `code` is
+`E-012` for a slow download, otherwise `null`. See
+[OPERATIONS.md](OPERATIONS.md#slow-download-e-012). Each camera in
+`GET /report` carries the same record as `last_liveview`.
+
 ## Clips
 
 - `GET /clips?source=both&hours=24&limit=20`
