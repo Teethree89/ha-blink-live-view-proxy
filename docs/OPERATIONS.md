@@ -66,6 +66,7 @@ no Media Source Extensions and use native HLS. The add-on log shows which: an
 | `E-009` | Either | Save MP4 failed. The detail is the HTTP status of the last attempt. | Whether the live view played at all; a session that never started has nothing to save. |
 | `E-011` | HLS, with "Warm up camera before starting" on | The page's warm-up request, which starts the stream before the video player sees it, was refused. The detail is the HTTP status: 403 a stale token (refresh the dashboard), 429 Blink's live-view cooldown, 503 the add-on not ready, 504 the camera did not start sending video in time, 502 the add-on failed. | The status first; for 502 and 504 the add-on log at that time. |
 | `E-010` | — | The dashboard opened the dialog before the camera's access token was ready. | Refresh the dashboard. If it persists, the camera entity has no `access_token` attribute. |
+| `E-012` | Either | Raised by the proxy, not the player. Video came from Blink at under 32 KB/s for at least two seconds and never got past the first picture, so Blink ended the live view. Shown in place of the player's code once diagnostics are ready, with the speed as the detail: `(E-012, 6 KB/s)`. | [Slow download](#slow-download-e-012). |
 
 Codes are never reused. A code that stops being raised is retired, and its
 number is not given to a different failure.
@@ -96,6 +97,12 @@ The first line is a verdict on where the path stopped:
 | Segments were delivered, but the device reports nothing buffered | The device got the video and discarded it |
 | Video reached the device but never started playing | Decoding or start-up problem on the device |
 | Home Assistant accepted the stream but the add-on sent no video | The camera did not start; read the add-on log |
+| Video came from Blink at only about N KB/s and never got past the first picture | [Slow download (E-012)](#slow-download-e-012). Checked first: the proxy saw the cause, where the player only saw what it caused |
+
+The report also has a `Blink session (proxy)` line when the proxy's last
+session for the camera is the one behind the report. It gives the download
+speed, when the first video came, how many bytes arrived and how far the video
+timestamps got.
 
 The same verdict is written to the Home Assistant log as a warning, `Live view
 for <camera> failed with E-0xx: ...`, so it is there even if nobody presses the
@@ -210,6 +217,71 @@ before sharing.
 The switch needs the proxy's API token, and only Home Assistant administrators
 see it. Home Assistant's own side has its own switch: **Enable debug logging**
 on the integration's page.
+
+## Slow download (E-012)
+
+A camera's live view starts, the first video arrives, and then nothing plays.
+Blink resets the connection 8 to 12 seconds in. The log line for the session
+reads like this:
+
+```text
+Blink reset the live-view connection for Living Room 9.2s after it opened; the
+first video arrived 6.8s in and 48692 bytes came in all at about 6 KB/s, all of
+it for the first picture. E-012: …
+```
+
+A live view needs the camera's first picture, a keyframe of 50 to 150 KB,
+before anything moves. Healthy sessions come in at about 50 KB/s (a camera at
+night) to 330 KB/s (a 2K camera by day), and move past the first picture within
+a second. At a few KB/s the first picture is still arriving when
+Blink's relay gives up. The proxy reports `E-012` when video comes in under
+32 KB/s for two seconds or more without getting past that first picture.
+
+Either the camera uploads that slowly, or the machine the proxy runs on
+downloads that slowly. If **every** camera does it, it is the machine. The
+Blink app on your phone will play the same cameras normally, because it does
+not go through that machine.
+
+[#97] was the machine. Home Assistant OS ran in VirtualBox on a Windows laptop,
+bridged to its Wi-Fi adapter. Windows' **Receive Segment Coalescing** (RSC) was
+on for that adapter. It merges incoming TCP packets into frames larger than
+1500 bytes, and VirtualBox's bridge drops them. Every download into the VM ran
+at about 7 KB/s, while uploads and the Windows host itself were fast. Turning
+RSC off fixed it at once: the VM's downloads went to 155 Mbit/s and every
+camera played.
+
+What to check, in order:
+
+1. **The speed.** The environment report's **Cameras** table has a
+   **Last live view** column with each camera's speed since the proxy
+   started, for example `6 KB/s, first picture only, E-012` or
+   `330 KB/s, video to 22.9s`.
+2. **A virtual machine on bridged Wi-Fi.** On a Windows host, in an
+   administrator PowerShell:
+
+   ```powershell
+   Get-NetAdapterRsc                       # IPv4OperationalState True means on
+   Disable-NetAdapterRsc -Name "Wi-Fi"     # the adapter the VM is bridged to
+   ```
+
+   Hyper-V, VMware and VirtualBox on a wired adapter are less likely to be
+   affected, but a bridge over Wi-Fi is worth checking on any of them.
+3. **MTU.** Some connections, 5G and LTE home internet among them, carry
+   less than the usual 1500 bytes per packet. [#97] also set MTU 1420 on Home
+   Assistant's network interface for T-Mobile Home Internet. On Home
+   Assistant OS that is `nmcli connection modify <name> 802-3-ethernet.mtu 1420`
+   at the host console, where `nmcli connection show` lists the names. MTU
+   was not the cause in #97; RSC was.
+4. **The download speed itself.** From the machine or VM the proxy runs on,
+   download any large file and time it. On Home Assistant OS, the **Terminal &
+   SSH** add-on can run
+   `curl -o /dev/null -w '%{speed_download}\n' <a large file's URL>`, which
+   prints bytes per second. A live view needs at least 50 KB/s per camera, and
+more by day; well under that, it will not start.
+5. **Only one camera.** Then it is that camera's own Wi-Fi: move the sync
+   module or router closer, or check its signal in the Blink app.
+
+[#97]: https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97
 
 ## Live-view experiments
 

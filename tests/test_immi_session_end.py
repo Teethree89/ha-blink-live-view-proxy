@@ -316,6 +316,53 @@ def test_summary_says_how_far_the_camera_got() -> None:
     check("first picture" not in moving, "and does not claim it was stuck")
 
 
+def test_slow_download_is_e012() -> None:
+    print("a slow download is E-012, with the speed (#97)")
+
+    def shaped(kbps: float, seconds: float, clock_ms: int):
+        stream = new_stream()
+        now = time.monotonic()
+        stream._opened_at = now - seconds - 4
+        stream._opened_wall = time.time() - seconds - 4
+        stream._first_video_at = now - seconds
+        stream._last_video_at = now
+        stream._video_bytes = int(kbps * 1024 * seconds)
+        stream._video_clock_ms = clock_ms
+        return stream
+
+    ross = shaped(6, 6.0, 0)
+    summary = ross._session_summary()
+    check("at about 6 KB/s" in summary, "the summary gives the download speed")
+    check("E-012" in summary and "Slow download" in summary, "and names E-012 and where to read about it")
+    outcome = ross.outcome()
+    check(outcome["code"] == "E-012" and outcome["kbps"] == 6.0, "the outcome carries the code and the speed")
+    check(outcome["opened_at"] is not None and outcome["video_seconds"] == 0.0, "and when it opened, and how far the video got")
+
+    healthy = shaped(330, 20.0, 22900)
+    check(not healthy.slow_download() and "E-012" not in healthy._session_summary(), "a healthy session is not E-012")
+    check(healthy.outcome()["code"] is None, "and its outcome has no code")
+    moving_slowly = shaped(20, 6.0, 4000)
+    check(not moving_slowly.slow_download(), "a slow one that got past the first picture is not E-012")
+    burst = shaped(6, 0.5, 0)
+    check(burst.inbound_kbps() is None and not burst.slow_download(), "half a second of video is too little to judge")
+    short = shaped(6, 1.5, 0)
+    check(not short.slow_download(), "nor is under two seconds")
+
+    recorded = {}
+    stream = shaped(6, 6.0, 0)
+    stream.outcome_sink = lambda outcome: recorded.update(outcome)
+    async def end() -> None:
+        reader = asyncio.StreamReader()
+        reader.feed_eof()
+        stream.target_reader = reader
+        stream.target_writer = FakeWriter()
+        stream.clients = []
+        await stream.recv()
+
+    asyncio.run(end())
+    check(recorded.get("code") == "E-012", "the outcome is handed over when the session ends")
+
+
 def test_command_done_answer_is_logged() -> None:
     print("mark_command_done() and Blink's answer (#107)")
 
@@ -377,6 +424,7 @@ def main() -> int:
     test_poll_reports_523()
     test_poll_finished_command()
     test_summary_says_how_far_the_camera_got()
+    test_slow_download_is_e012()
     test_command_done_answer_is_logged()
     print(f"\n{CHECKS - len(FAILURES)}/{CHECKS} checks passed")
     if FAILURES:

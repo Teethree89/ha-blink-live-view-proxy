@@ -32,6 +32,9 @@ from .config import (
 from .auth_flow import AuthFlowError
 from .camera_media import install_camera_media_guard
 from .constants import (
+    SLOW_LIVEVIEW_CODE,
+    SLOW_LIVEVIEW_KBPS,
+    SLOW_LIVEVIEW_MIN_SECONDS,
     BLINK_USER_AGENT_MODES,
     IMMI_AUDIO_CONFIG_SEQUENCE,
     IMMI_DATA_FLAG_ACCESSORY_MESSAGE,
@@ -240,7 +243,12 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
         # What the session amounted to, for the one line logged when it ends.
         self._opened_at: float | None = None
         self._first_video_at: float | None = None
+        self._last_video_at: float | None = None
+        self._opened_wall: float | None = None
         self._video_bytes = 0
+        # Called once when the session ends, with what outcome() returns, so
+        # the proxy can tell the player and the report how it went (#97).
+        self.outcome_sink: Callable[[dict[str, Any]], None] | None = None
         # The IMMI header's sequence on a video packet is the frame's timestamp
         # in milliseconds from the start of the session (not wall-clock time):
         # about 42 apart at 24 fps, the same value across one frame's packets. A healthy session moves it within a second; in #97
@@ -267,6 +275,9 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             f"{elapsed:.1f}s after it opened; the first video arrived "
             f"{first:.1f}s in and {self._video_bytes} bytes came in all"
         )
+        rate = self.inbound_kbps()
+        if rate is not None:
+            summary += f" at about {rate:.0f} KB/s"
         if self._video_clock_ms:
             summary += f", with video timestamps up to {self._video_clock_ms / 1000:.1f}s"
         else:
@@ -278,7 +289,58 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
             if self.stats_mode != "zero":
                 notes.insert(0, f"{self._frame_counter.frames} video frames")
             summary += f" ({'; '.join(notes)})"
+        if self.slow_download():
+            summary += (
+                f". {SLOW_LIVEVIEW_CODE}: that is too slow to finish the first "
+                "picture before Blink gives up. Either the camera's upload or this "
+                "machine's download is that slow; if every camera does it, check "
+                "the network of the machine the proxy runs on (docs/OPERATIONS.md, "
+                "Slow download)"
+            )
         return summary
+
+    def inbound_kbps(self) -> float | None:
+        """How fast the video came in, in KB/s, once there is enough to tell."""
+        if self._first_video_at is None or self._last_video_at is None:
+            return None
+        span = self._last_video_at - self._first_video_at
+        if span < 1.0:
+            return None
+        return self._video_bytes / 1024 / span
+
+    def slow_download(self) -> bool:
+        """The #97 shape: video trickled in and never got past the first picture.
+
+        A healthy camera moves its video timestamps within a second, so a
+        session that is still on the first picture after a couple of seconds of
+        a few KB/s is not a camera warming up. In #97 it was the host: Windows
+        receive segment coalescing on a VirtualBox bridge held every download
+        into the VM to about 7 KB/s.
+        """
+        rate = self.inbound_kbps()
+        if rate is None or self._video_clock_ms:
+            return False
+        span = self._last_video_at - self._first_video_at  # type: ignore[operator]
+        return span >= SLOW_LIVEVIEW_MIN_SECONDS and rate < SLOW_LIVEVIEW_KBPS
+
+    def outcome(self) -> dict[str, Any]:
+        """How the session went, for the player's diagnostics and the report."""
+        now = time.monotonic()
+        rate = self.inbound_kbps()
+        return {
+            "opened_at": self._opened_wall,
+            "ended_at": time.time(),
+            "seconds": round(now - self._opened_at, 1) if self._opened_at else None,
+            "first_video_seconds": (
+                round(self._first_video_at - self._opened_at, 1)
+                if self._first_video_at is not None and self._opened_at is not None
+                else None
+            ),
+            "video_bytes": self._video_bytes,
+            "kbps": round(rate, 1) if rate is not None else None,
+            "video_seconds": round(self._video_clock_ms / 1000, 1),
+            "code": SLOW_LIVEVIEW_CODE if self.slow_download() else None,
+        }
 
     def _experiments(self) -> list[str]:
         """The #97 experiment settings this session ran with, if any."""
@@ -291,6 +353,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
 
     async def auth(self) -> None:
         self._opened_at = time.monotonic()
+        self._opened_wall = time.time()
         await super().auth()
 
     @staticmethod
@@ -498,6 +561,7 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
 
                 if self._first_video_at is None:
                     self._first_video_at = time.monotonic()
+                self._last_video_at = time.monotonic()
                 self._video_bytes += len(payload)
                 self._video_clock_ms = max(self._video_clock_ms, sequence)
                 self._frame_counter.push(payload)
@@ -556,6 +620,11 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
                 if tail:
                     await self._write_to_clients(tail)
             self._target_lost.set()
+            if self.outcome_sink is not None and self._opened_at is not None:
+                try:
+                    self.outcome_sink(self.outcome())
+                except Exception:  # noqa: BLE001 - a report must not break teardown
+                    LOGGER.debug("Could not record the live-view outcome", exc_info=True)
             if self.target_writer is not None and not self.target_writer.is_closing():
                 self.target_writer.close()
             # Nothing more is coming, so the clients hear so now. Left to
@@ -1011,6 +1080,9 @@ class BlinkStreamBroker:
     def __init__(self, client: BlinkClient | None):
         # None until the managed authentication flow hands over a live client.
         self.client = client
+        # How each camera's last IMMI live view went, by slug: its download
+        # speed and any cause code. Kept in memory only; see outcome().
+        self.outcomes: dict[str, dict[str, Any]] = {}
 
     async def start_liveview(self, slug: str) -> LiveViewHandle:
         camera = self.client.camera_for_slug(slug)
@@ -1063,6 +1135,7 @@ class BlinkStreamBroker:
             stats_mode=liveview_stats_from_config(self.client.config),
             user_agent_mode=blink_user_agent_from_config(self.client.config),
         )
+        stream.outcome_sink = lambda outcome: self.outcomes.__setitem__(slug, outcome)
         await stream.start(host="127.0.0.1", port=None)
         feed_task = asyncio.create_task(stream.feed(), name=f"blink-feed-{slug}")
         LOGGER.info(

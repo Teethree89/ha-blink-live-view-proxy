@@ -344,9 +344,12 @@ and then sends only a few kilobytes per second is slowing down because of the
 zeros. If `frames` or `off` makes such a camera play, please say so on
 [#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97).
 
+In #97 itself the cause was a slow download on the reporter's host; see
+[Slow download (E-012)](OPERATIONS.md#slow-download-e-012) first.
+
 When it is not `zero`, the session line in the log names the mode and counts
-the frames, for example `… 125020 bytes came in all, with video timestamps up
-to 1.7s (41 video frames; liveview_stats: frames)`, so attempts in different
+the frames, for example `… 125020 bytes came in all at about 70 KB/s, with video
+timestamps up to 1.7s (41 video frames; liveview_stats: frames)`, so attempts in different
 modes can be told apart.
 
 On the add-on it is optional and not shown by default. Add
@@ -371,9 +374,11 @@ live-view request and everything else go through the same HTTP session.
 
 BlinkPy's sign-in requests set their own User-Agent and are not affected.
 Nothing shows that Blink treats clients differently by this header. The option
-is there to rule that out for newer cameras that start a live view and then
+was added to rule that out for newer cameras that start a live view and then
 send only a few kilobytes per second
 ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+That turned out to be a slow download on the reporter's host, not anything
+Blink did: see [Slow download (E-012)](OPERATIONS.md#slow-download-e-012).
 With `app`, the proxy logs `Calling Blink as the Blink app` when it starts, and
 each live view's summary line ends with `(blink_user_agent: app)`.
 
