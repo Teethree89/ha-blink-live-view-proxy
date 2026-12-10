@@ -17,16 +17,28 @@ the live-view handshake this proxy extends across both the `immis://` and
 ## Leaderboard
 
 Counted from this repository's merged pull requests and `git log` on
-2026-12-09, for the 1.5.4 release. Commits include merge commits, and the
+2026-12-10, for the 1.6.0 release. Commits include merge commits, and the
 several git identities some contributors have committed under are counted
 together.
 
 | Rank | Contributor | Merged PRs | Commits |
 |---|---|---|---|
-| 1 | [@Teethree89](https://github.com/Teethree89) | 54 | 264 |
+| 1 | [@Teethree89](https://github.com/Teethree89) | 58 | 278 |
 | 2 | [@bbolinger](https://github.com/bbolinger) | 21 | 58 |
 | 3 | [@fritzzetik](https://github.com/fritzzetik) | 6 | 12 |
 | 4 | [@ivhazu](https://github.com/ivhazu) | 1 | 1 |
+| 4 | [@mforzano](https://github.com/mforzano) | 1 | 1 |
+
+## Found in the field
+
+Some of the work that shaped a release never arrived as a pull request: a
+problem chased down on someone's own hardware until its cause was known. This
+list is for that. It is not recounted; a name is added when a release ships
+what they found, and stays.
+
+| Contributor | What they found | Shipped in |
+|---|---|---|
+| [@rvhs03](https://github.com/rvhs03) | The slow-download failure behind [#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97), traced capture by capture to Windows receive segment coalescing on a VirtualBox bridge. It became E-012. Also the debug-log redaction gaps and the stale HACS version check. | 1.5.4, 1.6.0 |
 
 ## Maintaining this file
 

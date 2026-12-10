@@ -9,17 +9,45 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
-## Unreleased
+## [1.6.0] — 2026-12-10
+
+A live view that fails because video arrives too slowly now says so, with the
+speed, as E-012. Live-view experiments can be changed from the dashboard, and
+doorbell controls stop asking Blink the wrong question. Update the add-on or
+standalone proxy **and** the integration: E-012 needs both.
 
 ### Added
 
+- **E-012, slow download.** Each live view's log line gives how fast its video
+  came in. When it stays under 32 KB/s and never gets past the camera's first
+  picture, the proxy calls it E-012, and the player shows E-012 with the speed
+  in place of its own guess. #97 was this: a VirtualBox VM bridged to Windows
+  Wi-Fi with Receive Segment Coalescing on, held to about 7 KB/s. See
+  [Slow download](docs/OPERATIONS.md#slow-download-e-012) for what to check
+  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+- The environment report's camera table has a **Last live view** column with
+  each camera's download speed and how far its video got, and the copied
+  diagnostics report a `Blink session (proxy)` line.
 - **Live-view experiments on the dashboard.** The **Report a problem** card
   has menus for `send_liveview_token`, `liveview_stats` and
   `blink_user_agent`, so you can try them without editing YAML or
   `config.json` over SSH. Changes apply from the next live view, with no
   restart, are saved next to the Blink auth file, and are marked in the
   environment report. Only administrators see the menus
-  ([#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97)).
+  ([#118](https://github.com/Teethree89/ha-blink-live-view-proxy/pull/118)).
+
+### Fixed
+
+- Doorbell controls read Blink's doorbell config route instead of the camera
+  route, which answered 404 and logged a bare `Connection error … Error:` on
+  every refresh. A doorbell offers its temperature, when it reports one, and
+  no night-vision switch
+  ([#115](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/115)).
+- **Integration up to date** no longer calls an integration updated by hand
+  out of date. It trusts the running version over HACS's record, says when
+  that record is stale, and asks for a restart when HACS has downloaded a
+  version that is not running yet. Thanks to
+  [@rvhs03](https://github.com/rvhs03) for spotting it.
 
 ## [1.5.4] — 2026-12-09
 
