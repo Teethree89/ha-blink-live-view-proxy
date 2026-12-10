@@ -319,22 +319,54 @@ def _integration_update(facts: dict[str, Any]) -> dict[str, Any]:
     """
     store = _store_name(facts)
     hacs = facts.get("hacs_update") or {}
+    # The version this code is: always right, where HACS's idea of what is
+    # installed is only what it last installed itself. Updated by hand, HACS
+    # went on reporting 1.4.5 installed and 1.5.3 available under a running
+    # 1.5.4 (#97).
     installed = str(facts.get("integration_version") or "")
+    latest = hacs.get("latest")
+    running = parse_version(installed)
+    offered = parse_version(latest) if isinstance(latest, str) else None
+    stale = (
+        hacs.get("installed")
+        and installed
+        and parse_version(hacs.get("installed")) != running
+    )
+    note = (
+        f" {store} still lists {hacs.get('installed')}, because this copy was not "
+        f"installed through {store}."
+        if stale
+        else ""
+    )
+
+    downloaded = parse_version(hacs.get("installed")) if isinstance(hacs.get("installed"), str) else None
 
     if not hacs.get("found"):
         state, detail = UNKNOWN, (
             f"{installed or 'This release'} is installed. {store} is not tracking "
             "this integration here, so there is nothing to compare against."
         )
-    elif hacs.get("update_available"):
+    elif downloaded is not None and running is not None and downloaded > running:
         state, detail = MISSING, (
-            f"{store} has {hacs.get('latest') or 'a newer release'}; "
-            f"{hacs.get('installed') or installed} is installed."
+            f"{store} has installed {hacs.get('installed')}, but {installed} is still "
+            "running. Restart Home Assistant to run it."
+        )
+    elif hacs.get("update_available") and not (
+        running is not None and offered is not None and running >= offered
+    ):
+        state, detail = MISSING, (
+            f"{store} has {latest or 'a newer release'}; "
+            f"{installed or hacs.get('installed')} is installed."
+        )
+    elif offered is not None and running is not None and running > offered:
+        state, detail = OK, (
+            f"{installed} is installed, newer than the {latest} {store} offers."
+            + note
         )
     else:
         state, detail = OK, (
-            f"{hacs.get('installed') or installed} is the newest release {store} "
-            "offers."
+            f"{installed or hacs.get('installed')} is the newest release {store} "
+            "offers." + note
         )
 
     return _row(
