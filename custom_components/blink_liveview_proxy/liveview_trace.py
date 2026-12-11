@@ -201,10 +201,38 @@ def _status_hint(status: int | None) -> str:
     }.get(status or 0, "")
 
 
-def _refused(records: list[dict[str, Any]], what: str) -> str:
+# Recorded when the device closed a request before Home Assistant answered it.
+# Nothing refused it: the device stopped waiting, so it is never reported as a
+# refusal. An iPhone gives up on a playlist after about 20 seconds, which a
+# live view Blink is slow to start can outlast.
+GAVE_UP = 499
+
+
+def _gave_up(records: list[dict[str, Any]], what: str,
+             blink_session: dict[str, Any] | None = None) -> str:
+    waited = max((r.get("ms") or 0 for r in records), default=0) / 1000
+    after = f" after {waited:.0f}s" if waited >= 1 else ""
+    text = (f"The device stopped waiting for the {what}{after} and closed the request "
+            f"(HTTP {GAVE_UP}) while Home Assistant was still waiting for the camera's "
+            "first video.")
+    if blink_session is not None:
+        first = blink_session.get("first_video_seconds")
+        if not isinstance(first, (int, float)) and not blink_session.get("video_bytes"):
+            text += " Blink sent no video in that time, so the live view never started on Blink's side."
+        elif isinstance(first, (int, float)) and waited and first > waited:
+            text += f" Blink's first video came {first:.1f}s in, too late for the device."
+    return text + " Blink is sometimes slow to start a live view; try again."
+
+
+def _refused(records: list[dict[str, Any]], what: str,
+             blink_session: dict[str, Any] | None = None) -> str:
     statuses = sorted({r.get("status") for r in records if r.get("status") is not None})
     if not statuses:
         return f"Home Assistant received the {what} request but it never finished."
+    if all(s == GAVE_UP for s in statuses):
+        return _gave_up(records, what, blink_session)
+    # A real refusal decides the verdict; requests the device gave up on are noise.
+    statuses = [s for s in statuses if s != GAVE_UP]
     shown = ", ".join(str(s) for s in statuses)
     hint = _status_hint(statuses[-1])
     return f"Home Assistant refused the {what} (HTTP {shown})" + (f": {hint}." if hint else ".")
@@ -234,8 +262,13 @@ def suggests_warm_up(server: dict[str, Any] | None, client: dict[str, Any]) -> b
     return bool(served) and not segments and len(served) <= 2
 
 
-def verdict(server: dict[str, Any] | None, client: dict[str, Any]) -> str:
-    """One sentence on where the live view's path stopped."""
+def verdict(server: dict[str, Any] | None, client: dict[str, Any],
+            blink_session: dict[str, Any] | None = None) -> str:
+    """One sentence on where the live view's path stopped.
+
+    `blink_session` is the proxy's record of the Blink session behind the
+    attempt, if known; it only sharpens a verdict where the device gave up.
+    """
     requests = (server or {}).get("requests", [])
     transport = client.get("transport") or ""
     played = bool(client.get("played"))
@@ -277,13 +310,13 @@ def verdict(server: dict[str, Any] | None, client: dict[str, Any]) -> str:
             return ("No playlist request reached Home Assistant. The device could not "
                     "reach it at this address, or the player never asked.")
         if not any(_ok(r) for r in every_playlist):
-            return _refused(every_playlist, "playlist")
+            return _refused(every_playlist, "playlist", blink_session)
         if not playlists:
             return ("The page started the stream, but the device's video player never "
                     "asked for it.")
         good = [r for r in playlists if _ok(r)]
         if not good:
-            return _refused(playlists, "playlist")
+            return _refused(playlists, "playlist", blink_session)
         if not segments:
             if len(good) > 2:
                 return ("The device kept reloading the playlist but never requested a "
@@ -313,7 +346,7 @@ def verdict(server: dict[str, Any] | None, client: dict[str, Any]) -> str:
                     "it at this address, or the player never asked.")
         good = [r for r in streams if _ok(r)]
         if not good:
-            return _refused(streams, "stream")
+            return _refused(streams, "stream", blink_session)
         sent = sum(r.get("bytes", 0) for r in good)
         if sent == 0:
             return ("Home Assistant accepted the stream but the add-on sent no video. "
@@ -362,9 +395,12 @@ def server_summary(server: dict[str, Any]) -> str:
         served = [r for r in playlists + segments if _ok(r)]
         text = (f"Home Assistant served {plural(len([r for r in served if r['kind'] == 'playlist']), 'playlist')}"
                 f" and {plural(len([r for r in served if r['kind'] == 'segment']), 'segment')}{over}")
-        refused = [r for r in playlists + segments if r.get("status") is not None and not _ok(r)]
+        unserved = [r for r in playlists + segments if r.get("status") is not None and not _ok(r)]
+        refused = [r for r in unserved if r.get("status") != GAVE_UP]
         if refused:
             text += f", and refused {len(refused)}"
+        if len(unserved) > len(refused):
+            text += f"; the device gave up on {len(unserved) - len(refused)} before an answer"
         return prefix + text + "." + tail
     if infer_transport(server) == "mse":
         streams = [r for r in requests if r["kind"] == "mpegts"]
