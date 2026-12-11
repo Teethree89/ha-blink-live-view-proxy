@@ -431,6 +431,32 @@ def unit_verdicts() -> None:
     refused_warm = {"requests": [{"kind": "playlist", "status": 403, "at": 0.0, "name": "warm-up"}]}
     check("refused the playlist (HTTP 403)" in verdict(refused_warm, {"transport": "hls"}),
           "a refused warm-up still names the refusal")
+    # An iPhone gave up on the playlist after 20 s while Blink sent nothing:
+    # Home Assistant logged 499 (client went away). Nothing refused it.
+    gave_up = {"requests": [{"kind": "playlist", "status": 499, "at": 0.0, "name": "",
+                             "ms": 20068, "detail": "client went away"}]}
+    hls_e007 = {"transport": "hls", "code": "E-007", "detail": "media error 4"}
+    plain = verdict(gave_up, hls_e007)
+    check("refused" not in plain and "stopped waiting for the playlist after 20s" in plain
+          and "HTTP 499" in plain, "a playlist the device gave up on is not called refused", plain)
+    no_video = verdict(gave_up, hls_e007, {"video_bytes": 0, "seconds": 19.8})
+    check("Blink sent no video" in no_video,
+          "a give-up with an empty Blink session says Blink sent nothing", no_video)
+    late = verdict(gave_up, hls_e007, {"video_bytes": 900_000, "first_video_seconds": 24.5})
+    check("first video came 24.5s in, too late" in late,
+          "a give-up before Blink's late first video says it came too late", late)
+    in_time = verdict(gave_up, hls_e007, {"video_bytes": 900_000, "first_video_seconds": 6.0})
+    check("Blink" in in_time and "too late" not in in_time and "no video" not in in_time,
+          "a give-up after Blink's video arrived blames neither", in_time)
+    mixed = {"requests": [{"kind": "playlist", "status": 499, "at": 0.0, "name": "", "ms": 20000},
+                          {"kind": "playlist", "status": 403, "at": 21.0, "name": "", "ms": 5}]}
+    check("refused the playlist (HTTP 403)" in verdict(mixed, {"transport": "hls"}),
+          "a real refusal still wins over a request the device gave up on")
+    summary_gave_up = trace_mod.server_summary(
+        {"requests": [{"kind": "playlist", "status": 200, "at": 0.0, "name": ""},
+                      {"kind": "segment", "status": 499, "at": 1.0, "name": "s.ts", "ms": 900}]})
+    check("refused" not in summary_gave_up and "gave up on 1" in summary_gave_up,
+          "the no-report summary does not count a give-up as a refusal", summary_gave_up)
     # Airplane mode switched on while a live view loaded: Home Assistant served
     # the playlist and saw nothing more, the #91 shape, but the report waited
     # on the device. It must not be told it stopped asking.
