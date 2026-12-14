@@ -817,9 +817,9 @@ class BlinkClient:
             callback=save_auth_callback,
         )
         # Imported here because clips imports this module.
-        from .clips import install_motion_clip_filter
+        from .clips import install_cloud_motion_polling
 
-        install_motion_clip_filter()
+        install_cloud_motion_polling()
         # A stalled thumbnail or clip download must not fail the login (#97).
         install_camera_media_guard()
         blink = Blink(refresh_rate=60, session=self.session)
