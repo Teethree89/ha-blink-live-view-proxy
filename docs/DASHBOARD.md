@@ -22,6 +22,22 @@ The panel's **Cameras & entities** tab is also a live inventory: it shows each
 camera's type, model, serial, network, push-to-talk availability, and related
 Home Assistant entities. Select an entity to open its native More Info dialog.
 
+## Live doorbell and motion events
+
+Set up [Blink Live Events 0.2.0 or newer](https://github.com/CoreyHayward/ha-blink-live-events#quickstart)
+and its receiver. Then open **Blink Live View Proxy → Overview → Blink Live
+Events** and turn on **Enable live events**. The switch is off by default.
+The dashboard checks whether the companion integration is installed and loaded.
+Use **Refresh details** after setting it up.
+
+The **Cameras & entities** tab shows a **Motion** event on each camera and a
+**Doorbell** event on recognized doorbell devices. Automations can use the
+`motion` and `ring` event types. A matched motion push holds the existing motion
+sensor on for at least 30 seconds, while the sensor continues to use the proxy's
+polled motion state. A ring requests a fresh snapshot in the background. The
+ring is available to automations immediately, and capturing the snapshot can
+wake a battery-powered doorbell.
+
 ## Requirements at a glance
 
 The **Blink Live View Proxy** panel's Overview tab checks all of this against the running

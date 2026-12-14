@@ -20,6 +20,7 @@ from .const import (
     CONF_BASE_URL,
     CONF_BLINK_POLL_SECONDS,
     CONF_CLIP_RECORDING,
+    CONF_LIVE_EVENTS,
     CONF_STREAM_SECONDS,
     CONF_TOKEN,
     DEFAULT_BLINK_POLL_SECONDS,
@@ -33,6 +34,7 @@ from .const import (
 )
 from .config_flow import _async_verified_handoff_token, token_update
 from .coordinator import BlinkLiveviewProxyCoordinator
+from .live_events import LiveEventsBridge
 from .lovelace import is_writable, resource_collection
 from .views import async_register_views
 
@@ -271,7 +273,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     hass.data[DOMAIN][entry.entry_id]["hub_device_id"] = hub.id
 
+    bridge = None
+    if entry.options.get(CONF_LIVE_EVENTS, False):
+        bridge = LiveEventsBridge(hass, entry, coordinator)
+        hass.data[DOMAIN][entry.entry_id]["live_events"] = bridge
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if bridge is not None:
+        bridge.async_start()
     return True
 
 

@@ -943,6 +943,7 @@ class BlinkProxyAuthPanel extends HTMLElement {
         <button type="button" class="secondary" id="test-installation">Test installation</button>
       </ha-card>
       ${this._liveViewSettingsHtml()}
+      ${this._liveEventsHtml()}
       ${this._updateBannerHtml()}
       ${this._prerequisitesHtml()}
       ${this._reportHtml()}`;
@@ -987,6 +988,48 @@ class BlinkProxyAuthPanel extends HTMLElement {
         : "Warm up camera before starting is off.";
     } catch (_error) {
       this._notice = "Home Assistant could not save the setting.";
+    } finally {
+      this._busy = false;
+      this._render();
+    }
+  }
+
+  _liveEventsHtml() {
+    const events = this._panelData?.live_events;
+    if (!events) return "";
+    const { status, enabled, minimum_version: minimum } = events;
+    const messages = {
+      missing: `Install Blink Live Events ${this._escape(minimum)} or newer, then set up its receiver.`,
+      update_required: `Update Blink Live Events to ${this._escape(minimum)} or newer.`,
+      not_configured: "Add Blink Live Events under Settings → Devices & services, then set up its receiver.",
+      not_loaded: "Open Blink Live Events under Settings → Devices & services and check that it is loaded.",
+      ready: "Receive motion and doorbell events on your Blink devices. A ring also requests a new snapshot.",
+    };
+    return `<ha-card class="settings">
+      <h2>Blink Live Events</h2>
+      <div class="setting">
+        <span class="setting-name" id="live-events-label">Enable live events</span>
+        <label class="switch-toggle">
+          <input type="checkbox" id="live-events" role="switch" aria-labelledby="live-events-label" aria-describedby="live-events-help" ${enabled ? "checked" : ""} ${this._busy || (!enabled && status !== "ready") ? "disabled" : ""}>
+          <span class="track" aria-hidden="true"></span>
+        </label>
+      </div>
+      <p class="muted" id="live-events-help">${messages[status] || ""} ${status === "ready" ? "" : '<a href="https://github.com/CoreyHayward/ha-blink-live-events#quickstart" target="_blank" rel="noopener noreferrer">Setup guide</a>'}</p>
+    </ha-card>`;
+  }
+
+  async _setLiveEvents(enabled) {
+    if (this._busy || !this._panelData?.entry_id) return;
+    const entry_id = this._panelData.entry_id;
+    this._busy = true;
+    this._render();
+    try {
+      const result = await this._panelApi("POST", "/live-events", { entry_id, enabled });
+      if (this._panelData?.entry_id === entry_id) this._panelData.live_events = result.live_events;
+      this._notice = enabled ? "Live events enabled." : "Live events disabled.";
+    } catch (_error) {
+      await this._refreshPanel();
+      this._notice = "Home Assistant could not change live events. Check Blink Live Events and try again.";
     } finally {
       this._busy = false;
       this._render();
@@ -1127,6 +1170,7 @@ class BlinkProxyAuthPanel extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-live]").forEach((node) => node.addEventListener("click", () => this._openLive(this._panelData.cameras[Number(node.dataset.live)])));
     this.shadowRoot.querySelectorAll("[data-clips]").forEach((node) => node.addEventListener("click", () => this._openClips(this._panelData.cameras[Number(node.dataset.clips)])));
     this.shadowRoot.getElementById("warm-up")?.addEventListener("change", (event) => this._setWarmUp(event.target.checked));
+    this.shadowRoot.getElementById("live-events")?.addEventListener("change", (event) => this._setLiveEvents(event.target.checked));
     this.shadowRoot.getElementById("warm-up-info")?.addEventListener("click", () => { this._warmUpHelp = !this._warmUpHelp; this._render(); });
     this.shadowRoot.querySelectorAll("[data-warm-up-on]").forEach((node) => node.addEventListener("click", () => this._setWarmUp(true)));
     this.shadowRoot.querySelectorAll("[data-diag]").forEach((node) => node.addEventListener("click", () => this._toggleDiagnostics(this._panelData.cameras[Number(node.dataset.diag)])));
