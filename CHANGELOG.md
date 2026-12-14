@@ -9,6 +9,30 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.7.0] — 2026-12-14
+
+### Added
+
+- **Optional Blink Live Events.** The admin dashboard's **Plugins** tab links
+  to the companion and lets you enable push events once Blink Live Events 0.2.0
+  or newer is set up. A matching push sends motion or a doorbell ring to the
+  existing Blink device in Home Assistant. Motion updates the existing sensor
+  alongside polling, and a ring requests a fresh snapshot. Thanks to
+  [Corey Hayward](https://github.com/CoreyHayward) for the receiver and event
+  contract. [Dashboard guide](docs/DASHBOARD.md#live-doorbell-and-motion-events)
+  · [#126](https://github.com/Teethree89/ha-blink-live-view-proxy/pull/126)
+
+### Fixed
+
+- **Cloud clips that arrive late.** The proxy looks back five minutes when
+  polling and reports newly visible clips once per camera. When an older clip
+  arrives late, the camera's last-recorded time keeps the newer recording.
+  [#127](https://github.com/Teethree89/ha-blink-live-view-proxy/pull/127)
+- **E-007 when the device gives up.** If the device closes the playlist request
+  while waiting for video, diagnostics say it stopped waiting and include any
+  timing available from the Blink session. Actual refusals still report the
+  response. [#123](https://github.com/Teethree89/ha-blink-live-view-proxy/pull/123)
+
 ## [1.6.0] — 2026-12-10
 
 A live view that fails because video arrives too slowly now says so, with the
