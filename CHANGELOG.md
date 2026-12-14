@@ -9,6 +9,15 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [1.7.0-rc.2] — 2026-12-14
+
+Test release for the optional Blink Live Events bridge. Enable live events
+in the proxy dashboard's Plugins tab after setting up Blink Live Events
+0.2.0 or newer. Real-time motion and doorbell events appear on the existing
+Blink devices. Motion updates the existing binary sensor, and a ring asks the
+camera for a fresh snapshot. See the [dashboard guide](docs/DASHBOARD.md#live-doorbell-and-motion-events)
+and [PR #126](https://github.com/Teethree89/ha-blink-live-view-proxy/pull/126).
+
 ## [1.6.0] — 2026-12-10
 
 A live view that fails because video arrives too slowly now says so, with the
