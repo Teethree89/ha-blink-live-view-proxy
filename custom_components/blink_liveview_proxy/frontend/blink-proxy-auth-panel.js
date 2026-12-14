@@ -943,7 +943,6 @@ class BlinkProxyAuthPanel extends HTMLElement {
         <button type="button" class="secondary" id="test-installation">Test installation</button>
       </ha-card>
       ${this._liveViewSettingsHtml()}
-      ${this._liveEventsHtml()}
       ${this._updateBannerHtml()}
       ${this._prerequisitesHtml()}
       ${this._reportHtml()}`;
@@ -994,27 +993,37 @@ class BlinkProxyAuthPanel extends HTMLElement {
     }
   }
 
-  _liveEventsHtml() {
+  _pluginsHtml() {
+    const entry = this._panelData?.entry_id;
     const events = this._panelData?.live_events;
-    if (!events) return "";
-    const { status, enabled, minimum_version: minimum } = events;
+    const minimum = this._escape(events?.minimum_version);
     const messages = {
-      missing: `Install Blink Live Events ${this._escape(minimum)} or newer, then set up its receiver.`,
-      update_required: `Update Blink Live Events to ${this._escape(minimum)} or newer.`,
+      missing: `Install Blink Live Events ${minimum} or newer, then set up its receiver.`,
+      update_required: `Update Blink Live Events to ${minimum} or newer.`,
       not_configured: "Add Blink Live Events under Settings → Devices & services, then set up its receiver.",
       not_loaded: "Open Blink Live Events under Settings → Devices & services and check that it is loaded.",
-      ready: "Receive motion and doorbell events on your Blink devices. A ring also requests a new snapshot.",
+      ready: "Home Assistant has loaded Blink Live Events.",
     };
+    const help = events ? messages[events.status] : entry
+      ? "Refresh the plugin status to check Blink Live Events."
+      : this._panelData ? "Connect your proxy from Overview to enable live events." : "Checking plugin status…";
     return `<ha-card class="settings">
       <h2>Blink Live Events</h2>
-      <div class="setting">
+      <p>Blink Live Events is a separate Home Assistant integration and receiver. It brings real-time doorbell presses and motion to your Blink devices. Motion updates the existing motion sensor, and a ring requests a fresh snapshot.</p>
+      <div class="plugin-links">
+        <a href="https://github.com/CoreyHayward/ha-blink-live-events" target="_blank" rel="noopener noreferrer">Project on GitHub</a>
+        <a href="https://github.com/CoreyHayward/ha-blink-live-events/releases" target="_blank" rel="noopener noreferrer">Downloads</a>
+        <a href="https://github.com/CoreyHayward/ha-blink-live-events#quickstart" target="_blank" rel="noopener noreferrer">Setup guide</a>
+      </div>
+      ${entry && events ? `<div class="setting">
         <span class="setting-name" id="live-events-label">Enable live events</span>
         <label class="switch-toggle">
-          <input type="checkbox" id="live-events" role="switch" aria-labelledby="live-events-label" aria-describedby="live-events-help" ${enabled ? "checked" : ""} ${this._busy || (!enabled && status !== "ready") ? "disabled" : ""}>
+          <input type="checkbox" id="live-events" role="switch" aria-labelledby="live-events-label" aria-describedby="live-events-help" ${events.enabled ? "checked" : ""} ${this._busy || (!events.enabled && events.status !== "ready") ? "disabled" : ""}>
           <span class="track" aria-hidden="true"></span>
         </label>
-      </div>
-      <p class="muted" id="live-events-help">${messages[status] || ""} ${status === "ready" ? "" : '<a href="https://github.com/CoreyHayward/ha-blink-live-events#quickstart" target="_blank" rel="noopener noreferrer">Setup guide</a>'}</p>
+      </div>` : ""}
+      <p class="muted" id="live-events-help" role="status">${help || ""}</p>
+      ${entry ? `<button type="button" class="secondary" id="recheck" ${this._busy ? "disabled" : ""}>Refresh plugin status</button>` : ""}
     </ha-card>`;
   }
 
@@ -1133,10 +1142,11 @@ class BlinkProxyAuthPanel extends HTMLElement {
     ]);
     if (signature === this._signature) { this._renderExpiry(); return; }
     this._signature = signature;
-    const content = { overview: this._overviewHtml(), cameras: this._camerasHtml(), auth: this._authHtml(), yaml: this._yamlHtml(), installation: '<div id="installation-test-host"></div>' }[this._tab];
+    const content = { overview: this._overviewHtml(), cameras: this._camerasHtml(), plugins: this._pluginsHtml(), auth: this._authHtml(), yaml: this._yamlHtml(), installation: '<div id="installation-test-host"></div>' }[this._tab];
     this.shadowRoot.innerHTML = `<style>
       :host{display:block;min-height:100%;box-sizing:border-box;padding:24px;color:var(--primary-text-color);background:var(--primary-background-color);font-family:var(--paper-font-body1_-_font-family,sans-serif)} main{max-width:1100px;margin:0 auto} header{display:flex;align-items:center;gap:10px;margin-bottom:16px} header button.back{display:flex;flex:0 0 auto;width:48px;height:48px;margin:0;padding:12px;background:none;color:var(--primary-text-color);border-radius:50%}header button.back svg{width:24px;height:24px;fill:currentColor} h1{font-size:26px;margin:0} h1 .wordmark{display:block;height:40px;width:auto} h2{font-size:19px;margin:0 0 12px} h3{font-size:15px;margin:20px 0 8px} ha-card{display:block;padding:22px;margin-bottom:18px} nav{display:flex;gap:4px;overflow-x:auto;margin-bottom:20px;border-bottom:1px solid var(--divider-color)} nav button{margin:0;padding:12px 16px;background:transparent;color:var(--secondary-text-color);border-radius:0;border-bottom:3px solid transparent;white-space:nowrap} nav button.active{color:var(--primary-color);border-bottom-color:var(--primary-color)} button{margin:14px 8px 0 0;padding:10px 16px;font:inherit;border:0;border-radius:4px;cursor:pointer;background:var(--primary-color);color:var(--text-primary-color,white)} button.secondary{background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)} button:disabled{opacity:.55;cursor:default}.notice{padding:11px 14px;margin-bottom:16px;border-radius:6px;background:var(--secondary-background-color)}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.metrics ha-card{display:flex;flex-direction:column;gap:8px}.metrics strong{font-size:20px}.good{color:var(--success-color,#2e7d32)}.warn{color:var(--warning-color,#e68a00)}.muted{color:var(--secondary-text-color);font-size:14px;line-height:1.5}dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 18px}dt{color:var(--secondary-text-color)}dd{margin:0;overflow-wrap:anywhere}.camera-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.camera-head{display:flex;justify-content:space-between;gap:12px}.badge{display:inline-block;height:max-content;padding:5px 9px;border-radius:999px;background:var(--secondary-background-color);font-size:12px}.capabilities{display:flex;flex-wrap:wrap;gap:6px}.entities{display:flex;flex-direction:column;gap:6px}.entity{display:flex;flex-direction:column;align-items:flex-start;width:100%;margin:0;padding:10px 12px;text-align:left;background:var(--secondary-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color)}.entity.disabled{opacity:.65}.entity small{color:var(--secondary-text-color);margin-top:3px}.state{border-left:4px solid var(--primary-color);padding:12px 16px;background:var(--secondary-background-color);border-radius:4px}.state.success{border-color:var(--success-color,#2e7d32)}.state.failure,.state.expired{border-color:var(--error-color,#c62828)}label{display:block;margin:14px 0 6px;font-weight:600}input,select,textarea{box-sizing:border-box;width:100%;padding:11px;font:inherit;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:4px}pre,textarea{font-family:monospace;font-size:13px;line-height:1.45}pre{padding:12px;overflow:auto;background:var(--secondary-background-color)}textarea{min-height:430px;margin-top:16px;white-space:pre}.yaml-controls{display:grid;grid-template-columns:1fr 1fr;gap:14px}.checks{list-style:none;display:flex;flex-direction:column;gap:12px;margin:18px 0 0;padding:0}.check{padding:14px 16px;background:var(--secondary-background-color);border:1px solid var(--divider-color);border-left:4px solid var(--secondary-text-color);border-radius:6px}.check.ok{border-left-color:var(--success-color,#2e7d32)}.check.missing.required{border-left-color:var(--error-color,#c62828)}.check.missing.optional{border-left-color:var(--warning-color,#e68a00)}.check-head{display:flex;align-items:flex-start;gap:12px}.check-text{flex:1 1 auto;min-width:0}.check h3{margin:0;font-size:15px}.check .detail{margin:4px 0 0;font-size:14px;line-height:1.5}.check .muted{margin:4px 0 0;font-size:13px}.dot{flex:0 0 auto;width:10px;height:10px;margin-top:6px;border-radius:50%;background:var(--secondary-text-color)}.check.ok .dot{background:var(--success-color,#2e7d32)}.check.missing.required .dot{background:var(--error-color,#c62828)}.check.missing.optional .dot{background:var(--warning-color,#e68a00)}.badge.status{white-space:nowrap}.check details{margin-top:10px}.check summary{padding:4px 0;font-size:13px;color:var(--secondary-text-color);cursor:pointer}.check details ul{margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.55;color:var(--secondary-text-color)}.check details li{margin-bottom:6px}.check details a{color:var(--primary-color)}.setup .paths{margin:4px 0 6px;padding-left:22px;line-height:1.55}.setup .paths li{margin-bottom:10px}.setup .paths a{color:var(--primary-color);white-space:nowrap}.setup code{font-size:13px}.update-banner .bar{position:relative;height:6px;margin:4px 0 0;border-radius:999px;background:var(--divider-color);overflow:hidden}.update-banner .bar span{position:absolute;top:0;bottom:0;left:0;width:100%;border-radius:999px;background:var(--primary-color)}.update-banner .bar.busy span{width:40%;animation:blink-proxy-slide 1.4s ease-in-out infinite}.update-banner.done .bar span{background:var(--success-color,#2e7d32)}.update-banner.timeout .bar span{background:var(--warning-color,#e68a00)}.update-banner .detail{margin:12px 0 0;font-size:14px;line-height:1.5}pre.update-log{max-height:320px;margin:14px 0 0;white-space:pre;font-size:12px;line-height:1.5}details.manual-update{margin:16px 0 0;padding:12px 14px;background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:6px}details.manual-update summary{font-size:14px;cursor:pointer;color:var(--primary-text-color)}details.manual-update ol{margin:12px 0 0;padding-left:22px;line-height:1.9}details.manual-update code{font-size:13px;overflow-wrap:anywhere}details.manual-update .muted{margin:10px 0 0}.settings .setting{display:flex;align-items:center;gap:10px;margin-top:6px}.setting-name{font-weight:600}.info{display:inline-grid;place-items:center;width:24px;height:24px;margin:0;padding:0;border-radius:50%;font:italic 700 14px/1 Georgia,serif;background:var(--secondary-background-color,#e8eaed);color:var(--primary-text-color,#212121);border:1px solid var(--divider-color,#bdbdbd)}.info[aria-expanded="true"]{background:var(--primary-color,#03a9f4);color:var(--text-primary-color,#fff);border-color:var(--primary-color,#03a9f4)}.switch-toggle{position:relative;display:inline-block;width:46px;height:26px;margin:0 0 0 auto;flex:0 0 auto;cursor:pointer}.switch-toggle input{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;opacity:0;cursor:pointer}.switch-toggle .track{position:absolute;inset:0;pointer-events:none;border-radius:999px;background:var(--disabled-color,#9e9e9e);transition:background .15s ease}.switch-toggle .track::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s ease}.switch-toggle input:checked+.track{background:var(--primary-color,#03a9f4)}.switch-toggle input:checked+.track::after{transform:translateX(20px)}.switch-toggle input:focus-visible+.track{outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px}.switch-toggle input:disabled+.track{opacity:.55}.settings .help{margin-top:12px;padding:10px 14px;border-left:3px solid var(--primary-color,#03a9f4);background:var(--secondary-background-color,#f1f3f4);border-radius:4px;font-size:14px;line-height:1.5}.settings .help[hidden]{display:none}.settings .help p{margin:6px 0}.diag-entry .suggest{margin:8px 0 0;font-size:14px}.diag-entry .suggest button{margin:6px 0 0}.diag{margin-top:14px;padding:14px;background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:6px}.diag-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.diag-head h3{margin:0}.diag-head button{margin:0 0 0 8px}.diag-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}.diag-entry{padding:12px;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px}.diag-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.diag-entry p{margin:6px 0 0}.diag-entry button{margin:10px 8px 0 0}.diag-entry details{margin-top:8px}.diag-entry summary{font-size:13px;color:var(--secondary-text-color);cursor:pointer}.diag-entry pre{max-height:360px;margin:8px 0 0;white-space:pre;font-size:12px}.badge.code{font-family:monospace}.report .debug{margin-top:20px;padding-top:4px;border-top:1px solid var(--divider-color)}.report .debug p{margin:6px 0 0}.report .experiment{display:grid;grid-template-columns:1fr minmax(140px,220px);gap:12px;align-items:center;font-weight:400}.report .experiment .badge{padding:2px 8px}@keyframes blink-proxy-slide{0%{left:-40%}100%{left:100%}}@media(prefers-reduced-motion:reduce){.update-banner .bar.busy span{width:100%;animation:none;opacity:.6}}@media(max-width:760px){:host{padding:14px}.metrics,.camera-grid,.yaml-controls{grid-template-columns:1fr}header{align-items:center}.check-head{flex-wrap:wrap}h1 .wordmark{height:32px}}
-    </style><main><header><button type="button" class="back" id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg></button><div><h1>${this._wordmark()}</h1><p class="muted">Admin dashboard</p></div></header><nav>${[["overview","Overview"],["cameras","Cameras & entities"],["auth","Authentication"],["yaml","YAML"],["installation","Test installation"]].map(([key,label]) => `<button data-tab="${key}" class="${this._tab === key ? "active" : ""}">${label}</button>`).join("")}</nav>${this._notice ? `<div class="notice" role="status">${this._escape(this._notice)}</div>` : ""}${content}</main>`;
+      .plugin-links{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0 18px}
+    </style><main><header><button type="button" class="back" id="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z"/></svg></button><div><h1>${this._wordmark()}</h1><p class="muted">Admin dashboard</p></div></header><nav>${[["overview","Overview"],["cameras","Cameras & entities"],["plugins","Plugins"],["auth","Authentication"],["yaml","YAML"],["installation","Test installation"]].map(([key,label]) => `<button data-tab="${key}" class="${this._tab === key ? "active" : ""}">${label}</button>`).join("")}</nav>${this._notice ? `<div class="notice" role="status">${this._escape(this._notice)}</div>` : ""}${content}</main>`;
     this._renderExpiry();
     const testHost = this.shadowRoot.getElementById("installation-test-host");
     if (testHost) {
@@ -1147,7 +1157,12 @@ class BlinkProxyAuthPanel extends HTMLElement {
       testHost.appendChild(this._installationTest);
     }
     this.shadowRoot.getElementById("test-installation")?.addEventListener("click", () => { this._tab = "installation"; this._render(); });
-    this.shadowRoot.querySelectorAll("[data-tab]").forEach((node) => node.addEventListener("click", () => { this._tab = node.dataset.tab; this._notice = ""; this._render(); }));
+    this.shadowRoot.querySelectorAll("[data-tab]").forEach((node) => node.addEventListener("click", () => {
+      this._tab = node.dataset.tab;
+      this._notice = "";
+      this._render();
+      if (this._tab === "plugins") void this._refreshPanel();
+    }));
     this.shadowRoot.getElementById("login-form")?.addEventListener("submit", (event) => this._startLogin(event));
     this.shadowRoot.getElementById("pin-form")?.addEventListener("submit", (event) => this._submitPin(event));
     this.shadowRoot.getElementById("cancel")?.addEventListener("click", () => this._cancel());

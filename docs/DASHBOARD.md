@@ -25,10 +25,11 @@ Home Assistant entities. Select an entity to open its native More Info dialog.
 ## Live doorbell and motion events
 
 Set up [Blink Live Events 0.2.0 or newer](https://github.com/CoreyHayward/ha-blink-live-events#quickstart)
-and its receiver. Then open **Blink Live View Proxy → Overview → Blink Live
-Events** and turn on **Enable live events**. The switch is off by default.
-The dashboard checks whether the companion integration is installed and loaded.
-Use **Refresh details** after setting it up.
+and its receiver. Open **Blink Live View Proxy → Plugins → Blink Live Events**
+and turn on **Enable live events**. The switch is off by default. The Plugins
+tab links to the companion project, releases, and setup guide. It checks whether
+the companion integration is installed and loaded. Use **Refresh plugin status**
+after setting it up.
 
 The **Cameras & entities** tab shows a **Motion** event on each camera and a
 **Doorbell** event on recognized doorbell devices. Automations can use the
