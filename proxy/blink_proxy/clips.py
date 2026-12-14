@@ -6,6 +6,8 @@ import datetime
 import hashlib
 import logging
 import urllib.parse
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,10 @@ from .constants import LOGGER_NAME
 from .util import clip_filename, normalize_slug, parse_blink_time
 
 LOGGER = logging.getLogger(LOGGER_NAME)
+MOTION_LOOKBACK_SECONDS = 5 * 60
+MOTION_STARTUP_HISTORY_SECONDS = 24 * 60 * 60
+MOTION_MAX_PAGES = 5
+
 
 def _media_path(url: Any) -> str | None:
     """The path of a Blink media URL, or None if it is not a usable one.
@@ -33,21 +39,162 @@ def _media_path(url: Any) -> str | None:
     return path if path.startswith("/") and not path.startswith("//") else None
 
 
-def install_motion_clip_filter() -> None:
-    """Keep deleted or unusable clips from registering as motion in blinkpy."""
-    current = BlinkSyncModule.is_new_cloud_video
-    if getattr(current, "__wrapped__", None) is not None:
+async def _cloud_media(
+    blink: Any, since: float, pages: int
+) -> list[dict[str, Any]] | None:
+    """Read BlinkPy clip pages, keeping clips from completed pages."""
+    media: list[dict[str, Any]] | None = None
+    seen_keys: set[str] = set()
+    pagination_key = None
+    for _page in range(pages):
+        response = await blink_api.request_clips(
+            blink, time=since, pagination_key=pagination_key
+        )
+        if response is None:
+            LOGGER.warning("Blink's v4 clip list gave no usable answer")
+            break
+        if media is None:
+            media = []
+        media.extend(response["media"])
+        pagination_key = response.get("pagination_key")
+        if not pagination_key or pagination_key in seen_keys or not response["media"]:
+            break
+        seen_keys.add(pagination_key)
+    return media
+
+
+@dataclass
+class _CloudMotion:
+    first_refresh: float
+    initialized: bool = False
+    seen: dict[tuple[str, str], float] = field(default_factory=dict)
+
+    def apply(
+        self, sync: BlinkSyncModule, entries: list[dict[str, Any]], cutoff: float
+    ) -> None:
+        """Report newly visible clips, and keep each camera's latest recording."""
+        self.seen = {
+            key: created for key, created in self.seen.items() if created >= cutoff
+        }
+        names = {name.casefold(): name for name in sync.cameras}
+        latest: dict[str, tuple[float, dict[str, str]]] = {}
+        for entry in entries:
+            name = names.get(str(entry.get("device_name", "")).casefold())
+            if name is None or entry.get("deleted"):
+                continue
+            network = entry.get("network_id")
+            if network is not None and str(network) != str(sync.network_id):
+                continue
+            try:
+                path = _media_path(entry.get("media"))
+                stamp = entry["created_at"]
+                created = parse_blink_time(stamp).timestamp()
+                ended = created + float(entry.get("clip_length") or 0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if path is None:
+                continue
+
+            record = {"clip": path, "time": stamp}
+            if name not in latest or created > latest[name][0]:
+                latest[name] = (created, record)
+
+            # URLs may be signed again between polls. The path is stable on
+            # entries for which Blink did not provide a separate ID.
+            clip_id = entry.get("id") or entry.get("clip_id") or path.partition("?")[0]
+            key = (name, str(clip_id))
+            if created < cutoff or key in self.seen:
+                continue
+            self.seen[key] = created
+            if self.initialized or ended > self.first_refresh:
+                sync.last_records[name].append(record)
+                if sync.arm:
+                    sync.motion[name] = True
+
+        for name, (created, record) in latest.items():
+            records = sync.last_records[name]
+            if all(created > parse_blink_time(row["time"]).timestamp() for row in records):
+                records.append(record)
+        self.initialized = True
+
+
+def install_cloud_motion_polling() -> None:
+    """Poll for late cloud clips while BlinkPy handles local-storage motion."""
+    check_videos = BlinkSyncModule.check_new_videos
+    if getattr(check_videos, "__wrapped__", None) is not None:
         return
 
-    @wraps(current)
-    def is_new_cloud_video(sync: BlinkSyncModule, entry: dict[str, Any]) -> bool:
-        return (
-            not entry.get("deleted")
-            and _media_path(entry.get("media")) is not None
-            and current(sync, entry)
-        )
+    request_clips = blink_api.request_clips
+    local_check: ContextVar[Any] = ContextVar("blink_local_clip_check", default=None)
 
-    BlinkSyncModule.is_new_cloud_video = is_new_cloud_video  # type: ignore[method-assign]
+    @wraps(request_clips)
+    async def clips_for_check(
+        blink: Any, time: float | None = None, pagination_key: str | None = None
+    ) -> dict[str, Any] | None:
+        # The account's cloud list was already requested by the wrapper
+        # below. BlinkPy still needs an empty reply to run its local manifest
+        # logic. Concurrent requests by the clip browser use the real API.
+        if local_check.get() is blink:
+            return {"media": [], "pagination_key": None}
+        return await request_clips(blink, time=time, pagination_key=pagination_key)
+
+    @wraps(check_videos)
+    async def check_new_videos(sync: BlinkSyncModule) -> bool:
+        blink = sync.blink
+        last_refresh = blink.last_refresh
+        if last_refresh is None:
+            return await check_videos(sync)
+
+        # Blink refreshes each sync module in turn with the same timestamp.
+        # Fetch the account's clip list once and let each module use its rows.
+        cutoff = last_refresh - max(MOTION_LOOKBACK_SECONDS, sync.motion_interval * 60)
+        cached = getattr(blink, "_proxy_cloud_motion_poll", None)
+        if cached is not None and cached[0] == last_refresh:
+            entries = cached[1]
+        else:
+            entries = await _cloud_media(blink, cutoff, MOTION_MAX_PAGES)
+            if entries is not None:
+                # Keep startup history on its own page budget so a busy
+                # account can still inspect the full recent window.
+                if cached is None:
+                    history_start = last_refresh - MOTION_STARTUP_HISTORY_SECONDS
+                    if history_start < cutoff:
+                        history = await _cloud_media(blink, history_start, MOTION_MAX_PAGES)
+                        entries.extend(history or [])
+                blink._proxy_cloud_motion_poll = (last_refresh, entries)
+
+        state = getattr(sync, "_proxy_cloud_motion", None)
+        if state is None:
+            state = sync._proxy_cloud_motion = _CloudMotion(last_refresh)
+
+        # Preserve the newest known recording even when a late clip or a
+        # local manifest entry is older. BlinkPy retains the last row only
+        # on the next check.
+        previous = {
+            name: records[-1] for name, records in sync.last_records.items() if records
+        }
+        token = local_check.set(blink)
+        try:
+            checked = await check_videos(sync)
+        finally:
+            local_check.reset(token)
+
+        if checked:
+            if entries is not None:
+                state.apply(sync, entries, cutoff)
+            for name, records in sync.last_records.items():
+                records.sort(key=lambda record: parse_blink_time(record["time"]))
+                last = previous.get(name)
+                if last and (
+                    not records or parse_blink_time(last["time"])
+                    > parse_blink_time(records[-1]["time"])
+                ):
+                    records.append(last)
+
+        return checked
+
+    blink_api.request_clips = clips_for_check
+    BlinkSyncModule.check_new_videos = check_new_videos  # type: ignore[method-assign]
 
 
 class ClipManager:
@@ -97,7 +244,7 @@ class ClipManager:
         blink = self.client._require_blink()
         clips: list[dict[str, Any]] = []
 
-        for item in await self._cloud_media(since, pages):
+        for item in await _cloud_media(blink, since.timestamp(), pages) or []:
             if item.get("deleted"):
                 continue
             camera_name = item.get("device_name") or item.get("camera_name")
@@ -125,28 +272,6 @@ class ClipManager:
                 }
             )
         return clips
-
-    async def _cloud_media(
-        self, since: datetime.datetime, pages: int
-    ) -> list[dict[str, Any]]:
-        """Follow BlinkPy's clip pagination, keeping clips from completed pages."""
-        blink = self.client._require_blink()
-        media: list[dict[str, Any]] = []
-        seen_keys: set[str] = set()
-        pagination_key = None
-        for _page in range(pages):
-            response = await blink_api.request_clips(
-                blink, time=since.timestamp(), pagination_key=pagination_key
-            )
-            if response is None:
-                LOGGER.warning("Blink's v4 clip list gave no usable answer")
-                break
-            media.extend(response["media"])
-            pagination_key = response.get("pagination_key")
-            if not pagination_key or pagination_key in seen_keys or not response["media"]:
-                break
-            seen_keys.add(pagination_key)
-        return media
 
     async def _local_storage_clips(
         self, since: datetime.datetime, camera_slug: str | None
