@@ -2170,7 +2170,10 @@ const FAILURES = {{
   // never have asked for the video - so E-005 does not blame the camera.
   "E-005": "No video reached this device. The camera may not have started, or this device stopped loading the stream. Restart to try again.",
   "E-006": "Video is arriving, but this device could not start it. Restart to try again, and tell whoever looks after the proxy if it keeps happening.",
-  "E-007": "Live view ended or the camera stopped sending video.",
+  // Media error 4 before any video is usually Blink being slow to start: the
+  // device gives up on the playlist (about 20 s on an iPhone) while Home
+  // Assistant is still waiting for the first video. Nothing refused it.
+  "E-007": "The video stopped or never started. Blink may have been slow to start the camera. Restart to try again.",
   // Either path.
   "E-008": "Live view never started because play was not tapped. Restart to try again.",
   "E-009": "Could not save the last live view.",
@@ -2656,7 +2659,8 @@ async function startPlayer() {{
     }};
     video.onerror = () => {{
       // MediaError codes: 1 aborted, 2 network, 3 decode, 4 not supported.
-      // Safari reports a playlist the server refused as 4, not as 2.
+      // Safari reports a playlist the server refused as 4, not as 2, and
+      // so too one it gave up waiting for (Home Assistant logs that as 499).
       const code = video.error ? video.error.code : 0;
       endSession(failureMessage("E-007", code ? `media error ${{code}}` : ""));
     }};
@@ -3564,9 +3568,9 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
         if server is not None and server.get("slug") != slug:
             server = None
         code = safe_code(client.get("code"))
-        summary = verdict(server, client)
-        reported = client
         blink_session = await self._blink_session(slug, client)
+        summary = verdict(server, client, blink_session)
+        reported = client
         if slow_download(blink_session):
             # The proxy saw the cause; the player only saw its effect (#97).
             # The player's own code stays in the report as the detail.
