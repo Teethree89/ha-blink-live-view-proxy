@@ -55,7 +55,7 @@ def _stub_home_assistant() -> None:
     ha_const = module("homeassistant.const")
     ha_const.Platform = types.SimpleNamespace(
         ALARM_CONTROL_PANEL="alarm_control_panel", BINARY_SENSOR="binary_sensor",
-        BUTTON="button", CAMERA="camera", SENSOR="sensor", SWITCH="switch",
+        BUTTON="button", CAMERA="camera", SENSOR="sensor", SWITCH="switch", EVENT="event",
     )
     module("homeassistant.components", package=True)
     http_mod = module("homeassistant.components.http")

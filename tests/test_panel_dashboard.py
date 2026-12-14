@@ -184,8 +184,18 @@ def test_placeholder_substitution() -> None:
 def test_frontend_contract() -> None:
     print("\npanel frontend")
     panel = (COMPONENT / "frontend/blink-proxy-auth-panel.js").read_text()
-    for label in ("Overview", "Cameras & entities", "Authentication", "YAML"):
+    for label in ("Overview", "Cameras & entities", "Plugins", "Authentication", "YAML"):
         check(label in panel, f"the {label} tab is present")
+    check(
+        '["plugins","Plugins"]' in panel and "plugins: this._pluginsHtml()" in panel,
+        "the Plugins tab renders the companion settings",
+    )
+    plugin_card = panel.split("  _pluginsHtml() {", 1)[1].split("  async _setLiveEvents(", 1)[0]
+    project = "https://github.com/CoreyHayward/ha-blink-live-events"
+    check(
+        all(f'href="{project}{suffix}"' in plugin_card for suffix in ("", "/releases", "#quickstart")),
+        "plugins link to the companion project, downloads and setup",
+    )
     check('CustomEvent("hass-more-info"' in panel, "entity rows open native More Info")
     check("blink_liveview_proxy_clips" in panel, "camera cards open local clips")
     check("blink_snapshot_refresh" in panel, "camera cards refresh snapshots")

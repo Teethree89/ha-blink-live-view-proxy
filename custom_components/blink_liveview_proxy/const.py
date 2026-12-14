@@ -18,6 +18,7 @@ CONF_CLIP_RECORDING = "clip_recording"
 # How often the proxy refreshes Blink for the camera and sync module entities,
 # in seconds.
 CONF_BLINK_POLL_SECONDS = "blink_poll_seconds"
+CONF_LIVE_EVENTS = "live_events"
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8088"
 # What the add-on leaves in the Home Assistant config directory: its generated
@@ -95,4 +96,5 @@ PLATFORMS = [
     Platform.BUTTON,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.EVENT,
 ]

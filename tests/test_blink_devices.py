@@ -126,8 +126,8 @@ def test_platforms() -> None:
     platforms = [elt.attr for elt in names["PLATFORMS"].value.elts]
     check(platforms[0] == "CAMERA", "CAMERA first, so the proxy device exists for the rest")
     check(set(platforms) == {"CAMERA", "BINARY_SENSOR", "ALARM_CONTROL_PANEL",
-                             "BUTTON", "SENSOR", "SWITCH"},
-          "all six platforms")
+                             "BUTTON", "SENSOR", "SWITCH", "EVENT"},
+          "all seven platforms")
     check("DEFAULT_BLINK_ENTITIES" not in names and "CONF_BLINK_ENTITIES" not in names,
           "there is no option to turn the Blink entities off")
     for name in ("camera.py", "binary_sensor.py", "__init__.py"):

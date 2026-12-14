@@ -61,6 +61,7 @@ def _stub_home_assistant() -> None:
         CAMERA="camera",
         SENSOR="sensor",
         SWITCH="switch",
+        EVENT="event",
     )
 
     module("homeassistant.components", package=True)

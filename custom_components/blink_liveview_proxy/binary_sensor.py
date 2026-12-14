@@ -21,8 +21,10 @@ from .blink_entity import (
     runtime_cameras,
     runtime_syncs,
 )
+from .blink_devices import camera_key
 from .const import DOMAIN
 from .coordinator import BlinkLiveviewProxyCoordinator
+from .live_events import LiveEventsBridge
 
 
 async def async_setup_entry(
@@ -37,16 +39,9 @@ async def async_setup_entry(
         BlinkLiveviewProxyHealthSensor(coordinator, entry)
     ]
     for camera in runtime_cameras(hass, entry):
-        for sensor_class in (BlinkProxyMotionSensor, BlinkProxyBatterySensor):
-            entities.append(
-                sensor_class(
-                    coordinator,
-                    runtime["client"],
-                    entry,
-                    camera,
-                    runtime["hub_device_id"],
-                )
-            )
+        args = (coordinator, runtime["client"], entry, camera, runtime["hub_device_id"])
+        entities.append(BlinkProxyMotionSensor(*args, bridge=runtime.get("live_events")))
+        entities.append(BlinkProxyBatterySensor(*args))
     for sync in runtime_syncs(hass, entry):
         entities.append(
             BlinkProxySyncConnectionSensor(
@@ -101,25 +96,34 @@ class BlinkLiveviewProxyHealthSensor(
 
 
 class BlinkProxyMotionSensor(BlinkProxyCameraEntity, BinarySensorEntity):
-    """Motion on one camera since the proxy's previous Blink refresh.
-
-    As coarse as the poll interval: a clip recorded between two polls shows
-    as motion at the second one.
-    """
+    """Motion from a live push or a clip found by the proxy's poll."""
 
     _entity_domain = "binary_sensor"
 
     _attr_device_class = BinarySensorDeviceClass.MOTION
 
-    def __init__(self, coordinator, client, entry, camera, hub_device_id) -> None:
+    def __init__(
+        self, coordinator, client, entry, camera, hub_device_id,
+        *, bridge: LiveEventsBridge | None = None,
+    ) -> None:
         super().__init__(
             coordinator, client, entry, camera, hub_device_id, "motion", "Motion"
         )
+        self._bridge = bridge
+        self._device_key = camera_key(camera)
+
+    @property
+    def _live_motion(self) -> bool:
+        return self._bridge is not None and self._bridge.motion_active(self._device_key)
+
+    @property
+    def available(self) -> bool:
+        return self._live_motion or super().available
 
     @property
     def is_on(self) -> bool | None:
         row = self.row
-        return None if row is None else bool(row.get("motion_detected"))
+        return None if row is None else self._live_motion or bool(row.get("motion_detected"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

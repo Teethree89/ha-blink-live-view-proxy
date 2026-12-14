@@ -43,6 +43,7 @@ from .playlist import tokenise_playlist
 from .const import (
     ASSET_URL_BASE,
     CONF_BASE_URL,
+    CONF_LIVE_EVENTS,
     DEFAULT_STREAM_SECONDS,
     DOMAIN,
     ENVIRONMENT_PROXY_VERSION,
@@ -91,6 +92,7 @@ def async_register_views(hass: HomeAssistant) -> None:
     hass.http.register_view(BlinkLiveviewProxyPanelDebugView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelExperimentsView(hass))
     hass.http.register_view(BlinkLiveviewProxyPanelSettingsView(hass))
+    hass.http.register_view(BlinkLiveviewProxyPanelLiveEventsView(hass))
     hass.http.register_view(BlinkLiveviewProxyControlsView(hass))
     hass.http.register_view(BlinkLiveviewProxyLastLiveviewInfoView(hass))
     hass.http.register_view(BlinkLiveviewProxyLastLiveviewDownloadView(hass))
@@ -5216,6 +5218,11 @@ class BlinkLiveviewProxyPanelView(HomeAssistantView):
         payload = await _panel_payload(self.hass, secure_context)
         settings, _store = await _liveview_settings(self.hass)
         payload["settings"] = dict(settings)
+        if (entry_id := payload["entry_id"]) is not None:
+            from .live_events import async_panel_status
+
+            entry = self.hass.config_entries.async_get_entry(entry_id)
+            payload["live_events"] = await async_panel_status(self.hass, entry)
         return web.json_response(payload, headers=AUTH_VIEW_HEADERS)
 
 
@@ -5247,6 +5254,45 @@ class BlinkLiveviewProxyPanelSettingsView(HomeAssistantView):
             settings[key] = value
         store.async_delay_save(lambda: dict(settings), 1)
         return web.json_response({"settings": dict(settings)}, headers=AUTH_VIEW_HEADERS)
+
+
+class BlinkLiveviewProxyPanelLiveEventsView(HomeAssistantView):
+    """Save the opt-in for the proxy entry shown on the admin dashboard."""
+
+    requires_auth = True
+    url = "/api/blink_liveview_proxy/panel/live-events"
+    name = "api:blink_liveview_proxy:panel_live_events"
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+
+    @require_admin
+    async def post(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except ValueError as err:
+            raise web.HTTPBadRequest(text="Expected a JSON object\n") from err
+        if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
+            raise web.HTTPBadRequest(text="enabled must be a boolean\n")
+
+        entry_id, _runtime = _runtime_entry(self.hass)
+        entry = self.hass.config_entries.async_get_entry(entry_id)
+        if entry is None or body.get("entry_id") != entry_id:
+            raise web.HTTPConflict(text="The proxy entry changed. Refresh the dashboard.\n")
+
+        from .live_events import async_panel_status
+
+        enabled = body["enabled"]
+        status = await async_panel_status(self.hass, entry)
+        if enabled and status["status"] != "ready":
+            raise web.HTTPConflict(text="Set up and load Blink Live Events first.\n")
+        if status["enabled"] != enabled:
+            self.hass.config_entries.async_update_entry(
+                entry, options={**entry.options, CONF_LIVE_EVENTS: enabled},
+            )
+        return web.json_response(
+            {"live_events": {**status, "enabled": enabled}}, headers=AUTH_VIEW_HEADERS
+        )
 
 
 class BlinkLiveviewProxyInstallationTestView(HomeAssistantView):

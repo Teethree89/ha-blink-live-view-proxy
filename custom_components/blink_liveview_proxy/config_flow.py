@@ -499,7 +499,9 @@ class BlinkLiveviewProxyOptionsFlow(config_entries.OptionsFlow):
                 LOGGER.exception("Unexpected Blink live-view proxy options error")
                 errors["base"] = "unknown"
             else:
-                return self.async_create_entry(title="", data=data)
+                return self.async_create_entry(
+                    title="", data={**self.config_entry.options, **data}
+                )
 
         defaults = user_input or current
         if user_input is None:
