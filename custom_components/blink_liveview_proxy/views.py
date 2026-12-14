@@ -23,7 +23,6 @@ from . import prerequisites
 from .api import BlinkLiveviewProxyClient, ProxyAuthError, ProxyConnectionError
 from .failures import failure_payload
 from .dashboard_yaml import HEALTH_ENTITY_ID, render_dashboard_yaml
-from .live_events import async_panel_status as async_live_events_status
 from .lovelace import resource_collection, resource_mode
 from .liveview_trace import (
     LiveviewTrace,
@@ -5216,8 +5215,10 @@ class BlinkLiveviewProxyPanelView(HomeAssistantView):
         settings, _store = await _liveview_settings(self.hass)
         payload["settings"] = dict(settings)
         if (entry_id := payload["entry_id"]) is not None:
+            from .live_events import async_panel_status
+
             entry = self.hass.config_entries.async_get_entry(entry_id)
-            payload["live_events"] = await async_live_events_status(self.hass, entry)
+            payload["live_events"] = await async_panel_status(self.hass, entry)
         return web.json_response(payload, headers=AUTH_VIEW_HEADERS)
 
 
@@ -5275,8 +5276,10 @@ class BlinkLiveviewProxyPanelLiveEventsView(HomeAssistantView):
         if entry is None or body.get("entry_id") != entry_id:
             raise web.HTTPConflict(text="The proxy entry changed. Refresh the dashboard.\n")
 
+        from .live_events import async_panel_status
+
         enabled = body["enabled"]
-        status = await async_live_events_status(self.hass, entry)
+        status = await async_panel_status(self.hass, entry)
         if enabled and status["status"] != "ready":
             raise web.HTTPConflict(text="Set up and load Blink Live Events first.\n")
         if status["enabled"] != enabled:
