@@ -32,6 +32,7 @@ from .config import (
 from .auth_flow import NETWORK_ERRORS, AuthFlowError
 from .camera_media import install_camera_media_guard
 from .constants import (
+    BLINK_MINI_OFFLINE_CODE,
     SLOW_LIVEVIEW_CODE,
     SLOW_LIVEVIEW_KBPS,
     SLOW_LIVEVIEW_MIN_SECONDS,
@@ -56,9 +57,11 @@ from .constants import (
     LIVEVIEW_STATS_MODES,
     LOGGER_NAME,
     MAX_IMMI_PAYLOAD_BYTES,
+    WEBRTC_PRODUCT_TYPES,
 )
 from .report import SESSION_MARK
 from .rtsp import BlinkRtspLiveStream
+from .webrtc import BlinkWebRtcLiveStream
 from .tsguard import (
     DEFAULT_AUDIO_WAIT_SECONDS,
     AudioGuard,
@@ -1065,10 +1068,11 @@ class BlinkClient:
 
 @dataclass
 class LiveViewHandle:
-    # Two shapes reach here. BlinkRtspLiveStream is not a subclass of the other
-    # one - it is a separate class offering the same surface (.socket, .server,
-    # feed(), stop()), because the RTSP path shares no code with the IMMI path.
-    stream: TokenAwareBlinkLiveStream | BlinkRtspLiveStream
+    # Three shapes reach here. BlinkRtspLiveStream and BlinkWebRtcLiveStream are
+    # not subclasses of the IMMI one - they are separate classes offering the
+    # same surface (.socket, .server, feed(), stop()), because neither path
+    # shares code with the IMMI path.
+    stream: TokenAwareBlinkLiveStream | BlinkRtspLiveStream | BlinkWebRtcLiveStream
     feed_task: asyncio.Task[None]
     config: dict[str, Any]
 
@@ -1160,6 +1164,9 @@ class BlinkStreamBroker:
         self.outcomes: dict[str, dict[str, Any]] = {}
         # When each camera's last session ended, on the monotonic clock.
         self._ended_at: dict[str, float] = {}
+        # Blink camera id -> Ring device id, from the v4 homescreen. Only read
+        # for cameras that go over WebRTC.
+        self._ring_device_ids: dict[str, int] = {}
 
     def _session_ended(self, slug: str, outcome: dict[str, Any]) -> None:
         self.outcomes[slug] = outcome
@@ -1198,9 +1205,26 @@ class BlinkStreamBroker:
     async def _open_liveview(self, slug: str) -> tuple[LiveViewHandle, bool]:
         """Ask Blink for a live view. True with it if it joined a running one."""
         camera = self.client.camera_for_slug(slug)
+        product_type = str(getattr(camera, "product_type", "") or "").casefold()
+        if product_type in WEBRTC_PRODUCT_TYPES:
+            # No REST liveview works for these; see webrtc.py.
+            ring_id = await self.ring_device_id(camera)
+            if ring_id is None:
+                raise RuntimeError(
+                    f"Blink lists no Ring device id for {slug}, which WebRTC "
+                    "live view needs"
+                )
+            return await self._start_webrtc(slug, ring_id), False
+
         response = await self._request_liveview(camera)
         server = str(response.get("server", ""))
         joined = response.get("first_joiner") is False
+
+        if not server and response.get("code") == BLINK_MINI_OFFLINE_CODE:
+            # _request_liveview returns this once it has found a Ring id.
+            ring_id = self._ring_device_ids.get(str(camera.camera_id))
+            if ring_id is not None:
+                return await self._start_webrtc(slug, ring_id), False
 
         # Blink hands some cameras an rtsps:// URL instead of immis://; see
         # rtsp.py for why handing that URL to ffmpeg does not work.
@@ -1260,6 +1284,56 @@ class BlinkStreamBroker:
             stream=stream, feed_task=feed_task, config=self.client.config
         ), joined
 
+    async def ring_device_id(self, camera: Any) -> int | None:
+        """The camera's Ring device id, which WebRTC signalling addresses it by.
+
+        BlinkPy does not keep it, so it comes from the v4 homescreen, read once
+        and cached. It is read again for a camera not in the cache, and when
+        the access token is about to expire, so that the read refreshes it
+        through BlinkPy before the token goes on the signalling socket.
+        """
+        key = str(camera.camera_id)
+        blink = self.client._require_blink()
+        if key in self._ring_device_ids and not blink.auth.need_refresh():
+            return self._ring_device_ids[key]
+        url = f"{blink.urls.base_url}/api/v4/accounts/{blink.account_id}/homescreen"
+        response = await blink_api.http_get(blink, url)
+        if not isinstance(response, dict):
+            LOGGER.warning(
+                "Could not read the Ring device ids from Blink's v4 homescreen"
+            )
+            return self._ring_device_ids.get(key)
+        for group in ("owls", "cameras", "doorbells"):
+            for device in response.get(group) or []:
+                if not isinstance(device, dict):
+                    continue
+                with contextlib.suppress(KeyError, TypeError, ValueError):
+                    self._ring_device_ids[str(device["id"])] = int(
+                        device["ring_device_id"]
+                    )
+        return self._ring_device_ids.get(key)
+
+    async def _start_webrtc(self, slug: str, ring_id: int) -> LiveViewHandle:
+        blink = self.client._require_blink()
+        stream = BlinkWebRtcLiveStream(
+            session=self.client.session,
+            token=blink.auth.token,
+            hardware_id=blink.auth.hardware_id,
+            ring_device_id=ring_id,
+            user_agent=blink_app_user_agent(),
+            label=slug,
+        )
+        stream.outcome_sink = lambda outcome: self._session_ended(slug, outcome)
+        await stream.start(host="127.0.0.1", port=None)
+        try:
+            await stream.connect()
+        except Exception:
+            stream.stop()
+            raise
+        feed_task = asyncio.create_task(stream.feed(), name=f"blink-webrtc-{slug}")
+        LOGGER.info("Started Blink liveview (WebRTC) for %s", slug)
+        return LiveViewHandle(stream=stream, feed_task=feed_task, config=self.client.config)
+
     async def _request_liveview(self, camera: Any) -> dict[str, Any]:
         prefer_v6 = bool(self.client.config.get("prefer_v6_liveview", True))
         camera_type = camera.camera_type or ""
@@ -1283,6 +1357,14 @@ class BlinkStreamBroker:
                 if isinstance(response, dict)
                 else response,
             )
+            if (
+                isinstance(response, dict)
+                and response.get("code") == BLINK_MINI_OFFLINE_CODE
+                and await self.ring_device_id(camera) is not None
+            ):
+                # start_liveview takes this to WebRTC; the fallbacks below
+                # would only fail the same way.
+                return response
 
         if prefer_v6 and not camera_type:
             url = (

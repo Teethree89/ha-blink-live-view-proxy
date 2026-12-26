@@ -183,6 +183,8 @@ jobs:
       # A fake signalling server and a loopback aiortc peer; never contacts Blink.
       - name: WebRTC live view tests
         run: python tests/test_webrtc.py
+      - name: WebRTC live-view routing tests
+        run: python tests/test_webrtc_routing.py
 
       - name: HLS save tests
         run: python tests/test_hls_save.py
