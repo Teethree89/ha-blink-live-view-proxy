@@ -301,7 +301,9 @@ jobs:
         # its modules to import. Nothing here contacts Blink.
         run: |
           # PyTurboJPEG: Home Assistant's camera component imports it.
-          pip install ${{ matrix.harness }} PyTurboJPEG
+          # habluetooth 10 dropped a function these harness versions patch, which
+          # fails every test at setup. Lift the limit when the harnesses move on.
+          pip install ${{ matrix.harness }} PyTurboJPEG 'habluetooth<10'
           pip install --no-deps blinkpy==0.26.2 aiofiles sortedcontainers python-slugify
 
       - name: Blink entity platform tests
