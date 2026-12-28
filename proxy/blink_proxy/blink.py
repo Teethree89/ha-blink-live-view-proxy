@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, TraceConfig
 from blinkpy import api as blink_api
 from blinkpy.auth import Auth, BlinkTwoFARequiredError
 from blinkpy.blinkpy import Blink
@@ -29,7 +29,7 @@ from .config import (
     resolve_path,
     save_json_file,
 )
-from .auth_flow import AuthFlowError
+from .auth_flow import NETWORK_ERRORS, AuthFlowError
 from .camera_media import install_camera_media_guard
 from .constants import (
     SLOW_LIVEVIEW_CODE,
@@ -690,8 +690,8 @@ class TokenAwareBlinkLiveStream(BlinkLiveStream):
 async def mark_command_done(blink: Any, network_id: Any, command_id: Any) -> int | None:
     """Tell Blink a live-view command is finished, and log what it answered.
 
-    BlinkPy's request_command_done turns a 404 into a bare
-    ClientConnectionError, which it logs as "Connection error. Endpoint ...
+    BlinkPy's request_command_done turned a 404 into a bare
+    ClientConnectionError (until 0.26.1), which it logged as "Connection error. Endpoint ...
     possibly down or throttled. Error: " with nothing after it. That ERROR line
     closed every session (#107) and said nothing about why. Asking for the raw
     response instead lets the proxy say what Blink actually answered.
@@ -716,6 +716,60 @@ async def mark_command_done(blink: Any, network_id: Any, command_id: Any) -> int
             command_id,
         )
     return status
+
+
+class NetworkWatch:
+    """Remember whether the last request to Blink failed on the network.
+
+    BlinkPy logs a dropped connection and returns False from start(), which
+    looks the same as a refused login. A login may only be retried by itself
+    in the first case (#129).
+    """
+
+    def __init__(self) -> None:
+        self.last_error: BaseException | None = None
+
+    def trace_config(self) -> TraceConfig:
+        async def answered(_session: Any, _context: Any, _params: Any) -> None:
+            self.last_error = None
+
+        async def failed(_session: Any, _context: Any, params: Any) -> None:
+            error = params.exception
+            self.last_error = error if isinstance(error, NETWORK_ERRORS) else None
+
+        trace = TraceConfig()
+        trace.on_request_end.append(answered)
+        trace.on_request_exception.append(failed)
+        return trace
+
+
+class ProxyAuth(Auth):
+    """BlinkPy's Auth, made safe to start on a network that is still coming up."""
+
+    network_watch: NetworkWatch | None = None
+
+    async def _oauth_login_flow(self) -> bool:
+        # BlinkPy answers any failed token refresh with a password login. When
+        # the refresh never reached Blink the token is still good, and that
+        # login could text the user a PIN, or fail for want of a password.
+        watch = self.network_watch
+        if self.refresh_token and watch is not None and watch.last_error is not None:
+            raise watch.last_error
+        return await super()._oauth_login_flow()
+
+    async def _process_token_data(self, token_data: dict[str, Any]) -> None:
+        # Blink has already retired the previous refresh token. Save the new
+        # one now, or a login that fails further on would replay the old one.
+        try:
+            await super()._process_token_data(token_data)
+        finally:
+            if self.callback is not None:
+                try:
+                    self.callback()
+                except OSError as err:
+                    LOGGER.warning(
+                        "Could not save the Blink auth cache (%s)", type(err).__name__
+                    )
 
 
 class BlinkClient:
@@ -759,7 +813,10 @@ class BlinkClient:
             LOGGER.info(
                 "Calling Blink as the Blink app (blink_user_agent: app): %s", user_agent
             )
-        self.session = create_client_session(user_agent)
+        watch = NetworkWatch()
+        self.session = create_client_session(
+            user_agent, trace_configs=[watch.trace_config()]
+        )
         login_data = load_json_file(self.auth_file)
 
         if self._fresh_login:
@@ -808,14 +865,19 @@ class BlinkClient:
                 return
             pending_auth_data.clear()
             pending_auth_data.update(auth_data_without_password())
-            save_json_file(self.auth_file, pending_auth_data)
+            try:
+                save_json_file(self.auth_file, pending_auth_data)
+            except OSError as err:
+                # An OSError here is the disk, not the network.
+                raise AuthFlowError("cache_failure") from err
 
-        auth = Auth(
+        auth = ProxyAuth(
             login_data=login_data,
             no_prompt=True,
             session=self.session,
             callback=save_auth_callback,
         )
+        auth.network_watch = watch
         # Imported here because clips imports this module.
         from .clips import install_cloud_motion_polling
 
@@ -875,12 +937,16 @@ class BlinkClient:
                 started = await blink.send_2fa_code(code)
 
             if not started:
+                if watch.last_error is not None:
+                    raise AuthFlowError("network_failure") from watch.last_error
                 if code:
                     raise AuthFlowError("invalid_pin")
                 raise AuthFlowError("credential_failure")
 
             configured_count = len(self.configured_cameras())
             if configured_count and not blink.cameras:
+                if watch.last_error is not None:
+                    raise AuthFlowError("network_failure") from watch.last_error
                 raise RuntimeError(
                     "Blink camera discovery returned zero cameras while "
                     f"{configured_count} cameras are configured"

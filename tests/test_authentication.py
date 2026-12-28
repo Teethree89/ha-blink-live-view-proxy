@@ -260,7 +260,7 @@ async def test_routes() -> None:
 
 async def test_blink_client_persistence() -> None:
     print("\nBlinkClient same-session persistence")
-    original = (blink_module.Auth, blink_module.Blink, blink_module.create_client_session)
+    original = (blink_module.ProxyAuth, blink_module.Blink, blink_module.create_client_session)
     seen: dict[str, Any] = {}
 
     class FakeSession:
@@ -289,8 +289,8 @@ async def test_blink_client_persistence() -> None:
             self.auth.callback()
             return True
 
-    blink_module.Auth, blink_module.Blink = FakeAuth, FakeBlink
-    blink_module.create_client_session = lambda *_args: FakeSession()
+    blink_module.ProxyAuth, blink_module.Blink = FakeAuth, FakeBlink
+    blink_module.create_client_session = lambda *_args, **_kwargs: FakeSession()
     try:
         with tempfile.TemporaryDirectory() as tmp:
             base = pathlib.Path(tmp)
@@ -331,7 +331,7 @@ async def test_blink_client_persistence() -> None:
             )
             await client.close()
     finally:
-        blink_module.Auth, blink_module.Blink, blink_module.create_client_session = original
+        blink_module.ProxyAuth, blink_module.Blink, blink_module.create_client_session = original
 
 
 def test_compatibility_assets() -> None:
