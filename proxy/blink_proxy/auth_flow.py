@@ -9,7 +9,7 @@ import logging
 import secrets
 import time
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Sequence
 
 import aiohttp
 
@@ -21,6 +21,10 @@ LOGGER = logging.getLogger("blink-liveview-proxy")
 # inside this same challenge, and a shorter budget here would cut its wait
 # short and contradict the message it logs. Blink's own code expires first.
 AUTH_TIMEOUT_SECONDS = 15 * 60
+
+# Waits between automatic retries of the startup login; the last one repeats.
+STARTUP_RETRY_SECONDS = (30, 60, 120, 300, 600)
+
 AUTH_STATES = {
     "idle",
     "authenticating",
@@ -40,6 +44,13 @@ PUBLIC_MESSAGES = {
     "network_failure": (
         "Blink stopped answering or could not be reached before sign-in finished. "
         "Check the network connection and try again."
+    ),
+    "network_retry": (
+        "Blink could not be reached. The proxy will keep trying to sign in by itself."
+    ),
+    "cache_failure": (
+        "Blink accepted the login, but the auth cache could not be saved. "
+        "Check that the folder holding auth_file is writable."
     ),
     "invalid_pin": "Blink rejected the PIN. Start a new login and use the newly issued PIN.",
     "failure": "Blink authentication failed. Start a new login and try again.",
@@ -93,6 +104,7 @@ class AuthenticationController:
         legacy_pin_waiter: PinWaiter | None = None,
         on_client: ClientCallback | None = None,
         timeout_seconds: float = AUTH_TIMEOUT_SECONDS,
+        retry_seconds: Sequence[float] = STARTUP_RETRY_SECONDS,
     ) -> None:
         if client_factory is None:
             from .blink import BlinkClient
@@ -110,6 +122,7 @@ class AuthenticationController:
         self.legacy_pin_waiter = legacy_pin_waiter
         self.on_client = on_client
         self.timeout_seconds = max(0.01, float(timeout_seconds))
+        self.retry_seconds = tuple(retry_seconds)
 
         self.client: Any | None = None
         self.state = "idle"
@@ -122,7 +135,10 @@ class AuthenticationController:
         self._candidate: Any | None = None
         self._pin_future: asyncio.Future[str] | None = None
         self._pin_submitted = False
+        self._pin_requested = False
         self._allow_legacy_pin = False
+        self._retry_task: asyncio.Task[None] | None = None
+        self._retries = 0
         self._lock = asyncio.Lock()
         self._closed = False
 
@@ -137,6 +153,8 @@ class AuthenticationController:
             remaining = max(0, int(self.deadline - now))
 
         message_key = self.failure_code or self.state
+        if message_key == "network_failure" and self._retry_pending():
+            message_key = "network_retry"
         return {
             "state": self.state,
             "message": PUBLIC_MESSAGES.get(message_key, PUBLIC_MESSAGES["failure"]),
@@ -161,6 +179,37 @@ class AuthenticationController:
             fresh_login=False,
             allow_legacy_pin=True,
         )
+
+    def _retry_pending(self) -> bool:
+        return self._retry_task is not None and not self._retry_task.done()
+
+    def _cancel_retry(self) -> None:
+        """Drop a waiting retry; a retry starting its own attempt keeps running."""
+        task = self._retry_task
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+        self._retry_task = None
+
+    def _schedule_retry(self) -> None:
+        """Try the startup login again later: the network was down, not refused.
+
+        A host that reboots along with its router starts the proxy before Blink
+        can be reached, and one attempt left it signed out until someone
+        restarted it (#129).
+        """
+        if self._closed or not self.retry_seconds:
+            return
+        delay = self.retry_seconds[min(self._retries, len(self.retry_seconds) - 1)]
+        self._retries += 1
+        LOGGER.info("Trying the Blink login again in %g seconds", delay)
+        self._retry_task = asyncio.create_task(
+            self._retry_after(delay), name="blink-authentication-retry"
+        )
+
+    async def _retry_after(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+        with contextlib.suppress(AuthConflictError):
+            await self.start_startup_login()
 
     async def start_browser_login(self, username: str, password: str) -> dict[str, Any]:
         """Start a fresh login using credentials received in an authorized body."""
@@ -188,6 +237,7 @@ class AuthenticationController:
                 raise RuntimeError("Authentication controller is closed")
             if self._task is not None and not self._task.done():
                 raise AuthConflictError("A Blink authentication attempt is already active")
+            self._cancel_retry()
 
             self.state = "authenticating"
             self.failure_code = None
@@ -196,6 +246,7 @@ class AuthenticationController:
             self.deadline = self.started_at + self.timeout_seconds
             self._pin_future = asyncio.get_running_loop().create_future()
             self._pin_submitted = False
+            self._pin_requested = False
             self._allow_legacy_pin = allow_legacy_pin
             challenge_id = self.challenge_id
             self._task = asyncio.create_task(
@@ -217,6 +268,7 @@ class AuthenticationController:
             return
         if state == "waiting_for_pin":
             self.state = state
+            self._pin_requested = True
 
     async def _wait_for_pin(self) -> str:
         future = self._pin_future
@@ -370,6 +422,14 @@ class AuthenticationController:
                 self._candidate = None
                 self._allow_legacy_pin = False
                 self._task = None
+                # Never after a PIN was asked for: another attempt would text
+                # the user another one.
+                if (
+                    not fresh_login
+                    and self.failure_code == "network_failure"
+                    and not self._pin_requested
+                ):
+                    self._schedule_retry()
 
     async def reset_authentication(self) -> dict[str, Any]:
         """Clear Blink sessions and cache; block automatic login until manual sign-in.
@@ -389,6 +449,8 @@ class AuthenticationController:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            # After the attempt, which may have scheduled one as it ended.
+            self._cancel_retry()
 
             candidate = self._candidate
             if candidate is not None and candidate is not self.client:
@@ -428,6 +490,7 @@ class AuthenticationController:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        self._cancel_retry()
         candidate = self._candidate
         if candidate is not None and candidate is not self.client:
             await candidate.close()

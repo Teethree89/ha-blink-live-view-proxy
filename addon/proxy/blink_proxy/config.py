@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import certifi
-from aiohttp import ClientSession, TCPConnector
+from aiohttp import ClientSession, TCPConnector, TraceConfig
 
 from .constants import APP_ROOT, DEFAULT_CONFIG
 
@@ -67,11 +67,17 @@ def blink_app_user_agent() -> str:
     return OAUTH_TOKEN_USER_AGENT
 
 
-def create_client_session(user_agent: str | None = None) -> ClientSession:
+def create_client_session(
+    user_agent: str | None = None, *, trace_configs: list[TraceConfig] | None = None
+) -> ClientSession:
     """Create an aiohttp session with certifi roots for macOS Python builds.
 
     user_agent, when given, goes on every request that does not set its own.
     """
     ssl_context = ssl.create_default_context(cafile=certifi.where())
     headers = {"User-Agent": user_agent} if user_agent else None
-    return ClientSession(connector=TCPConnector(ssl=ssl_context), headers=headers)
+    return ClientSession(
+        connector=TCPConnector(ssl=ssl_context),
+        headers=headers,
+        trace_configs=trace_configs,
+    )

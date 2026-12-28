@@ -151,6 +151,9 @@ jobs:
       - name: Authentication reset safety tests
         run: python tests/test_auth_reset.py
 
+      - name: Startup login retry tests
+        run: python tests/test_startup_retry.py
+
       - name: Browser token refresh tests
         run: python tests/test_browser_token.py
 
@@ -298,8 +301,10 @@ jobs:
         # its modules to import. Nothing here contacts Blink.
         run: |
           # PyTurboJPEG: Home Assistant's camera component imports it.
-          pip install ${{ matrix.harness }} PyTurboJPEG
-          pip install --no-deps blinkpy==0.26.0 aiofiles sortedcontainers python-slugify
+          # habluetooth 10 dropped a function these harness versions patch, which
+          # fails every test at setup. Lift the limit when the harnesses move on.
+          pip install ${{ matrix.harness }} PyTurboJPEG 'habluetooth<10'
+          pip install --no-deps blinkpy==0.26.2 aiofiles sortedcontainers python-slugify
 
       - name: Blink entity platform tests
         # Home Assistant 2026.11 aliases httpx at import time. Load it before

@@ -9,6 +9,23 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [Unreleased]
+
+### Fixed
+
+- **Signed out after a power cut.** When the proxy starts before the network is
+  up, it now keeps trying to sign in, waiting 30 seconds at first and up to 10
+  minutes later on. It stops if Blink refuses the login or asks for a PIN. A
+  connection lost partway through sign-in is reported as a network problem
+  instead of a rejected login, and no longer costs the saved token.
+  [#129](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/129)
+
+### Changed
+
+- Upgraded to **BlinkPy 0.26.2**, which reads the Mini Pan-Tilt 2K+'s status,
+  firmware and thumbnail. Live view on that camera still does not work
+  ([#130](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/130)).
+
 ## [1.7.0] — 2026-12-14
 
 ### Added
