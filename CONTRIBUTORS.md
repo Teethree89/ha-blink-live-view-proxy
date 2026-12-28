@@ -17,13 +17,13 @@ the live-view handshake this proxy extends across both the `immis://` and
 ## Leaderboard
 
 Counted from this repository's merged pull requests and `git log` on
-2026-12-14, for the 1.7.0 release. Commits include merge commits, and the
+2026-12-28, for the 1.7.1 release. Commits include merge commits, and the
 several git identities some contributors have committed under are counted
 together.
 
 | Rank | Contributor | Merged PRs | Commits |
 |---|---|---|---|
-| 1 | [@Teethree89](https://github.com/Teethree89) | 62 | 287 |
+| 1 | [@Teethree89](https://github.com/Teethree89) | 64 | 292 |
 | 2 | [@bbolinger](https://github.com/bbolinger) | 21 | 58 |
 | 3 | [@fritzzetik](https://github.com/fritzzetik) | 6 | 12 |
 | 4 | [@ivhazu](https://github.com/ivhazu) | 1 | 1 |
@@ -39,6 +39,7 @@ what they found, and stays.
 | Contributor | What they found | Shipped in |
 |---|---|---|
 | [@rvhs03](https://github.com/rvhs03) | The slow-download failure behind [#97](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/97), traced capture by capture to Windows receive segment coalescing on a VirtualBox bridge. It became E-012. Also the debug-log redaction gaps and the stale HACS version check. | 1.5.4, 1.6.0 |
+| [@flight82](https://github.com/flight82) | The startup login that was never retried after a host restart ([#129](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/129)), pinned down with the proxy's own status output, along with the retry schedule that fixed it. | 1.7.1 |
 
 ## Maintaining this file
 
