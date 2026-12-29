@@ -9,7 +9,7 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
-## [Unreleased]
+## [1.8.0] — 2026-12-29
 
 ### Added
 
