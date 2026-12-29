@@ -363,6 +363,20 @@ async def scenario_boundaries() -> None:
         junk = await client.post(url("diagnostics"), data="not json")
         check(junk.status == 200, "a body that is not JSON still gets the server's half")
 
+        # Every live view that ends well asks for a report (#125). It gets one,
+        # but must not push the saved failures out.
+        log, _store = await views._report_log(hass)
+        before = list(log.reports)
+        good = await diagnose(client, {
+            "working": True, "played": True, "transport": "mse", "code": "",
+            "events": [{"t": 9.1, "e": "picture moving", "d": "after 0.9s, clock +0.9s"}],
+        })
+        check("after 0.9s" in good["report"] and "Code: none" in good["report"],
+              "a live view that worked still gets its report", good["report"])
+        check(log.reports == before, "but it is not saved among the failures")
+        await diagnose(client, {"working": True, "played": True, "code": "E-004"})
+        check(log.reports[-1]["code"] == "E-004", "a report with a code is always saved")
+
         logged: list[str] = []
 
         class Capture(logging.Handler):

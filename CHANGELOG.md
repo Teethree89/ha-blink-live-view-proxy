@@ -9,6 +9,16 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [Unreleased]
+
+### Added
+
+- **Diagnostics for a picture that freezes and recovers.** A live view that
+  played now offers **Copy diagnostics** when it ends, not only one that
+  failed. The report notes each step of push-to-talk and how long the picture
+  stood still. Reports from live views that worked are not saved.
+  [#125](https://github.com/Teethree89/ha-blink-live-view-proxy/issues/125)
+
 ## [1.7.1] — 2026-12-28
 
 ### Fixed

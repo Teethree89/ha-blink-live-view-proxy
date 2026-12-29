@@ -352,8 +352,8 @@ def test_diagnostics() -> None:
     page = player_page()
     check('id="diagnostics"' in page and 'id="diagText"' in page,
           "the failure screen has a Copy diagnostics button and a fallback text box")
-    check("if (lastFailure && diagPreparedFor !== diagGeneration) prepareDiagnostics();" in page,
-          "only a failure offers it, and the report is fetched as soon as it fails")
+    check("offerDiagnostics();" in page.split("function setEnded(", 1)[1].split("\nfunction ", 1)[0],
+          "the report is fetched as soon as the live view ends")
     prepare = page.split("async function prepareDiagnostics()", 1)[1].split("\nfunction ", 1)[0]
     reset = page.split("function resetDiagnosticsUi()", 1)[1].split("\nfunction ", 1)[0]
     check("diagGeneration += 1;" in reset
@@ -389,7 +389,7 @@ def test_diagnostics() -> None:
     check(bool(key) and f'const PENDING_DIAGNOSTICS_KEY = "{key.group(1)}"' in dialog,
           "the player and the dashboard script use the same key for unsent reports")
     prepare = page.split("async function prepareDiagnostics()", 1)[1].split("\nfunction ", 1)[0]
-    queue_at = prepare.find("const queued = !report && queueDiagnostics(payload);")
+    queue_at = prepare.find("const queued = !report && !payload.working && queueDiagnostics(payload);")
     check(queue_at != -1,
           "a report that could not be sent is kept on the device")
     check(queue_at != -1 and queue_at < prepare.find("if (generation !== diagGeneration) return;"),
@@ -476,7 +476,90 @@ async function check(muted, rejections, expected) {
         print(result.stderr[:2000])
 
 
+def _function(page: str, name: str) -> str:
+    match = re.search(rf"^(?:async )?function {name}\(.*?^\}}", page, re.M | re.S)
+    assert match, name
+    return match.group(0)
+
+
+def _run_node(script: str, label: str) -> None:
+    node = shutil.which("node")
+    if not node:
+        print("  SKIP  node is not installed, cannot run the player")
+        return
+    result = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30)
+    check(result.returncode == 0, label)
+    if result.returncode:
+        print(result.stderr[:2000])
+
+
+def test_freeze_watch() -> None:
+    """Run the frame watcher on a fake clock (#125)."""
+    print("picture freezes")
+    page = player_page()
+    _run_node("""
+const assert = require("node:assert/strict");
+let now = 0, tick = null, frame = null;
+const performance = { now: () => now };
+const document = { hidden: false };
+const setInterval = (fn) => { tick = fn; return 1; };
+const video = { currentTime: 0, requestVideoFrameCallback: (fn) => { frame = fn; } };
+let notes = [];
+const diagNote = (name, detail) => notes.push(detail ? `${name}: ${detail}` : name);
+const FREEZE_MS = 500;
+""" + _function(page, "watchFrames") + """
+let shown = 0;
+const run = (ms) => { for (let i = 0; i < ms; i += 50) { now += 50; tick(); } };
+const show = (media) => { shown += 1; const fn = frame; frame = null; fn(now, { mediaTime: media, presentedFrames: shown }); };
+const record = { closed: false };
+watchFrames(record);
+run(3000);
+assert.deepEqual(notes, [], "waiting for the first frame is not a freeze");
+for (let i = 0; i < 20; i += 1) { run(50); video.currentTime += 0.05; show(i / 20); }
+assert.deepEqual(notes, [], "a steady picture notes nothing");
+run(900); video.currentTime += 0.9; show(1.85);
+assert.deepEqual(notes, ["picture frozen",
+  "picture moving: after 0.9s, clock +0.9s, video +0.9s, frames +1"]);
+notes = []; document.hidden = true; run(5000); document.hidden = false; run(5000); show(9);
+assert.deepEqual(notes, [], "a hidden page is not a freeze");
+run(2000);
+assert.deepEqual(notes, ["picture frozen"], "a freeze that never ends is still noted, once");
+record.closed = true; show(10);
+assert.equal(frame, null, "the watcher stops with its live view");
+delete video.requestVideoFrameCallback;
+watchFrames({ closed: false });
+""", "frozen pictures are noted with their length, and nothing else is")
+
+
+def test_offer_diagnostics() -> None:
+    """Which endings offer a report."""
+    print("offering diagnostics")
+    page = player_page()
+    _run_node("""
+const assert = require("node:assert/strict");
+let diag = null, lastFailure = null, diagGeneration = 0, diagPreparedFor = -1, diagPreparedFailure = false;
+let prepared = 0;
+const resetDiagnosticsUi = () => { diagGeneration += 1; };
+const prepareDiagnostics = () => { diagPreparedFor = diagGeneration; prepared += 1; };
+""" + _function(page, "offerDiagnostics") + """
+offerDiagnostics();
+diag = { played: false }; offerDiagnostics();
+assert.equal(prepared, 0, "nothing played and nothing failed: nothing to report");
+diag.played = true; offerDiagnostics(); offerDiagnostics();
+assert.equal(prepared, 1, "a live view that played offers one report");
+lastFailure = { code: "E-009" }; offerDiagnostics(); offerDiagnostics();
+assert.equal(prepared, 2, "a later failure replaces it, once");
+diagGeneration += 1; diag = { played: false }; lastFailure = { code: "E-002" }; offerDiagnostics();
+assert.equal(prepared, 3, "a failure offers one without having played");
+""", "a failure or a live view that played offers a report, once")
+    for mark in ("talk pressed", "microphone open", "talk audio ready", "talk connected",
+                 "talk listening", "talk released", "talk failed"):
+        check(f'diagNote("{mark}"' in page, f"the timeline marks: {mark}")
+
+
 def main() -> int:
+    test_freeze_watch()
+    test_offer_diagnostics()
     test_javascript_parses()
     test_portrait()
     test_landscape()

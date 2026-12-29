@@ -73,7 +73,8 @@ number is not given to a different failure.
 
 ## Live view diagnostics
 
-A failed live view also offers **Copy diagnostics**. It copies a short report,
+A live view that failed offers **Copy diagnostics**, and so does one that
+played, once you press **End** or it finishes. It copies a short report,
 already wrapped as a code block, to paste into an issue. It puts two records of
 the same live view side by side:
 
@@ -84,6 +85,12 @@ the same live view side by side:
 - **What the player saw.** The video element's events and its loading state,
   noted only when it changes: `network=LOADING ready=NOTHING buffered=0s`
   held for thirty seconds is the shape of a device that stopped asking.
+  It also notes each step of push-to-talk (`talk pressed`, `microphone open`,
+  `talk listening`, `talk released`) and every time the picture stood still for
+  more than half a second. `picture moving after 2.3s, clock +2.3s, video
+  +0.9s, frames +1` means it was frozen for 2.3 seconds, the playback clock ran
+  on, and the next picture was 0.9 seconds later in the video. A short freeze
+  or two while the picture starts is normal.
 
 The first line is a verdict on where the path stopped:
 
@@ -105,14 +112,15 @@ session for the camera is the one behind the report. It gives the download
 speed, when the first video came, how many bytes arrived and how far the video
 timestamps got.
 
-The same verdict is written to the Home Assistant log as a warning, `Live view
+For a failure, the same verdict is written to the Home Assistant log as a warning, `Live view
 for <camera> failed with E-0xx: ...`, so it is there even if nobody presses the
 button.
 
 ### Where reports are kept
 
-Every report is also saved, so it can be read after the failure screen is
-gone. Open **Blink Proxy → Cameras & entities** and press **Diagnostics** on a
+Every report of a failure is also saved, so it can be read after the failure
+screen is gone. A report from a live view that worked is not: copy it before
+closing the player. Open **Blink Proxy → Cameras & entities** and press **Diagnostics** on a
 camera: its live views are listed newest first, each with the time, the code,
 the verdict, **Copy**, and the full report. **Clear** empties one camera's list.
 
