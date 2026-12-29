@@ -1880,6 +1880,7 @@ function handleTalkStatus(data) {{
   }} else if (data.type === "listening") {{
     if (talkActive) {{
       talkListening = true;
+      diagNote("talk listening");
       setTalkButton("listening", "Listening");
     }}
   }} else if (data.type === "stopped") {{
@@ -1948,6 +1949,7 @@ async function startTalk(event) {{
   talkActive = true;
   talkListening = false;
   setTalkButton("pending", "Connecting");
+  diagNote("talk pressed");
 
   try {{
     const stream = await navigator.mediaDevices.getUserMedia({{
@@ -1959,6 +1961,7 @@ async function startTalk(event) {{
       }},
       video: false
     }});
+    diagNote("microphone open");
     if (!talkActive || epoch !== talkEpoch) {{
       for (const track of stream.getTracks()) {{ track.stop(); }}
       return;
@@ -1966,6 +1969,7 @@ async function startTalk(event) {{
     talkStream = stream;
     talkContext = new AudioContextClass();
     await talkContext.resume();
+    diagNote("talk audio ready");
     const ws = await connectTalkSocket();
     if (!talkActive || epoch !== talkEpoch) {{
       try {{ ws.close(); }} catch (err) {{}}
@@ -1973,6 +1977,7 @@ async function startTalk(event) {{
       return;
     }}
     talkWs = ws;
+    diagNote("talk connected");
     talkWs.send(JSON.stringify({{
       type: "start",
       sampleRate: Math.round(talkContext.sampleRate)
@@ -1994,6 +1999,7 @@ async function startTalk(event) {{
     talkStarting = false;
   }} catch (err) {{
     talkStarting = false;
+    diagNote("talk failed", err && err.name);
     talkMessage("Could not start microphone.");
     await stopTalk();
   }}
@@ -2004,6 +2010,7 @@ async function stopTalk(event) {{
     event.preventDefault();
   }}
   const wasActive = talkActive;
+  if (wasActive) diagNote("talk released");
   talkPointerId = null;
   talkStarting = false;
   talkActive = false;
@@ -2113,9 +2120,7 @@ function setEnded(message) {{
   hideLiveChrome();
   talk.disabled = true;
   statusText.textContent = message;
-  // Only a failure offers diagnostics; a live view that ended normally has
-  // nothing to report.
-  if (lastFailure && diagPreparedFor !== diagGeneration) prepareDiagnostics();
+  offerDiagnostics();
 }}
 
 function stopPlayer() {{
@@ -2232,6 +2237,8 @@ let diagReport = "";
 // prepared for; see resetDiagnosticsUi and prepareDiagnostics.
 let diagGeneration = 0;
 let diagPreparedFor = -1;
+// Whether that report was about a failure.
+let diagPreparedFailure = false;
 let lastFailure = null;
 
 function diagState() {{
@@ -2277,6 +2284,52 @@ function diagnosticsEvents() {{
   ];
 }}
 
+// Watch the picture itself.
+//
+// A frozen picture can leave the video element looking healthy: in #125 the
+// clock ran on, readyState stayed at 4 and no event fired. Only the frames
+// tell, so this notes when they stop, and when they return: for how long, how
+// far the playback clock and the video's own timestamps moved meanwhile, and
+// how many frames the browser showed (many means the page was too busy to
+// count them, not that the picture stood still). Browsers without
+// requestVideoFrameCallback simply record nothing here.
+const FREEZE_MS = 500;
+
+function watchFrames(record) {{
+  if (!video.requestVideoFrameCallback) return;
+  let last = null;
+  let frozen = false;
+  const signed = (value) => `${{value < 0 ? "-" : "+"}}${{Math.abs(value).toFixed(1)}}s`;
+  const onFrame = (now, meta) => {{
+    if (record.closed) return;
+    const frame = {{
+      at: performance.now(),
+      clock: video.currentTime,
+      media: meta.mediaTime,
+      count: meta.presentedFrames,
+    }};
+    if (frozen && last) {{
+      diagNote("picture moving", `after ${{((frame.at - last.at) / 1000).toFixed(1)}}s,`
+        + ` clock ${{signed(frame.clock - last.clock)}}, video ${{signed(frame.media - last.media)}},`
+        + ` frames +${{frame.count - last.count}}`);
+    }}
+    frozen = false;
+    last = frame;
+    video.requestVideoFrameCallback(onFrame);
+  }};
+  video.requestVideoFrameCallback(onFrame);
+  record.frameTimer = setInterval(() => {{
+    if (document.hidden) {{
+      // A hidden page is shown no frames. Start over when it returns.
+      last = null;
+      frozen = false;
+    }} else if (last && !frozen && performance.now() - last.at > FREEZE_MS) {{
+      frozen = true;
+      diagNote("picture frozen");
+    }}
+  }}, 100);
+}}
+
 function startDiagnostics() {{
   stopDiagnostics();
   diag = {{
@@ -2289,7 +2342,9 @@ function startDiagnostics() {{
     played: false,
     closed: false,
     timer: null,
+    frameTimer: null,
   }};
+  watchFrames(diag);
   // State on the second, for a minute: enough to show a start that stalls,
   // and deduplicated, so a healthy stream adds almost nothing.
   let ticks = 0;
@@ -2307,6 +2362,8 @@ function stopDiagnostics() {{
   if (!diag) return;
   if (diag.timer) clearInterval(diag.timer);
   diag.timer = null;
+  if (diag.frameTimer) clearInterval(diag.frameTimer);
+  diag.frameTimer = null;
   diag.closed = true;
 }}
 
@@ -2338,6 +2395,8 @@ function diagnosticsPayload() {{
     host: window.location.host,
     ua: navigator.userAgent,
     played: !!(diag && diag.played),
+    // Nothing failed; the viewer may still want to show what they saw.
+    working: !lastFailure,
     buffered: !!(diag && diag.buffered),
     bytes_arrived: bytesArrived,
     events: diagnosticsEvents(),
@@ -2457,7 +2516,24 @@ function resetDiagnosticsUi() {{
   diagText.value = "";
 }}
 
-// Fetched as soon as the live view fails, not on the tap: copying on iOS has
+// A failure offers a report, and so does any live view that played: a picture
+// that froze and recovered (#125) ends without a code, and nothing else shows
+// what the device saw.
+function offerDiagnostics() {{
+  const failed = !!lastFailure;
+  if (diagPreparedFor === diagGeneration) {{
+    if (!failed || diagPreparedFailure) return;
+    // Something failed after the live view ended well (saving it, E-009):
+    // that report replaces the first one.
+    resetDiagnosticsUi();
+  }} else if (!failed && !(diag && diag.played)) {{
+    return;
+  }}
+  diagPreparedFailure = failed;
+  prepareDiagnostics();
+}}
+
+// Fetched as soon as the live view ends, not on the tap: copying on iOS has
 // to happen inside the tap itself, with no await in between.
 async function prepareDiagnostics() {{
   const generation = diagGeneration;
@@ -2495,8 +2571,9 @@ async function prepareDiagnostics() {{
   }}
   payload.unreachable = unreachable;
   payload.answered = unreachable ? 0 : status;
-  // Unsent, it waits on the device whatever happens on screen next.
-  const queued = !report && queueDiagnostics(payload);
+  // Unsent, it waits on the device whatever happens on screen next. Only a
+  // failure is worth keeping: Home Assistant does not save the others either.
+  const queued = !report && !payload.working && queueDiagnostics(payload);
   // Start Again was tapped while this was in flight: the report is for a live
   // view that is gone, and keeping it would stop the next failure from
   // preparing its own (and leave the button hidden).
@@ -3531,12 +3608,16 @@ class BlinkLiveviewProxyStopView(HomeAssistantView):
 
 
 class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
-    """Turn a failed live view's trace into a report the viewer can paste.
+    """Turn a live view's trace into a report the viewer can paste.
 
     The player posts its own timeline (what the video element did); this adds
     every request the integration saw for the same session and returns a
     verdict on where the path stopped. The verdict also goes to the Home
     Assistant log, so it is there even if nobody presses Copy.
+
+    A live view that worked gets its report too, but it is neither logged nor
+    kept: every one that ends asks for it, and they would push the failures
+    out of the saved list.
     """
 
     requires_auth = False
@@ -3588,6 +3669,11 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
             verdict_text=summary,
             blink_session=blink_session,
         )
+        if client.get("working") is True and not code:
+            return web.json_response(
+                {"verdict": summary, "report": report},
+                headers={"Cache-Control": "no-store"},
+            )
         LOGGER.warning(
             "Live view for %s failed with %s: %s", slug, code or "no code", summary
         )
