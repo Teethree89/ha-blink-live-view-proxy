@@ -557,7 +557,81 @@ assert.equal(prepared, 3, "a failure offers one without having played");
         check(f'diagNote("{mark}"' in page, f"the timeline marks: {mark}")
 
 
+def test_retry_after_recent_live_view() -> None:
+    """No video soon after another live view: wait, then try once more."""
+    print("retrying a live view that got no video")
+    page = player_page()
+    head = page[page.index("const RETRY_CODES"):page.index("// Kept on the device, so closing")]
+    names = ("endSession", "rememberLiveViewEnded", "cancelRetry", "retryAfterRecentLiveView")
+    _run_node("""
+const assert = require("node:assert/strict");
+const slug = "cam";
+let clock = 1e12, tick = null, starts = 0, stored = {}, playerGeneration = 0;
+let retryTimer = null, autoRetried = false, bytesArrived = false, diag = null, lastFailure = null;
+Date.now = () => clock;
+const window = { localStorage: { getItem: (k) => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; } } };
+const document = { hidden: false };
+const statusText = { textContent: "" };
+const setInterval = (fn) => { tick = fn; return 1; };
+const clearInterval = () => { tick = null; };
+const startPlayer = () => { starts += 1; };
+const setLoading = () => {};
+const setEnded = (message) => { statusText.textContent = message; };
+let onStop = () => {};
+const stopUpstream = async () => onStop();
+const stopPlayer = () => { playerGeneration += 1; cancelRetry(); };
+""" + head + "".join(_function(page, name) + "\n" for name in names) + """
+const attempt = async (code, extra = {}) => {
+  lastFailure = code ? { code } : null;
+  diag = { wall: clock, played: false, buffered: false, ...extra };
+  await endSession("Ended.");
+};
+const seconds = (n) => { for (let i = 0; i < n && tick; i += 1) tick(); };
+(async () => {
+  await attempt("E-002");
+  assert.equal(tick, null, "no live view before it: nothing to wait for");
+
+  await attempt(null, { played: true });
+  assert.equal(tick, null, "a live view that played is not retried");
+  clock += 5000;
+  await attempt("E-002");
+  assert.ok(tick, "no video 5 s after another live view: a retry is coming");
+  assert.match(statusText.textContent, /Trying again in 30 s/);
+  seconds(29); assert.equal(starts, 0, "not before the wait is over");
+  seconds(1); assert.equal(starts, 1, "then it starts");
+  await attempt("E-002");
+  assert.equal(tick, null, "once only");
+
+  autoRetried = false;
+  for (const [code, extra] of [["E-003", {}], ["E-008", {}], ["E-005", { buffered: true }]]) {
+    await attempt(code, extra);
+    assert.equal(tick, null, code + " is not a camera that sent nothing");
+  }
+  bytesArrived = true; await attempt("E-002"); assert.equal(tick, null, "video arrived"); bytesArrived = false;
+
+  onStop = () => { playerGeneration += 1; };
+  await attempt("E-007"); assert.equal(tick, null, "closed while ending: no retry");
+  onStop = () => {};
+
+  await attempt("E-007"); assert.ok(tick);
+  stopPlayer(); assert.equal(tick, null, "closing the dialog cancels it");
+
+  autoRetried = false; document.hidden = true;
+  await attempt("E-005"); seconds(30);
+  assert.equal(starts, 1, "a hidden page does not wake the camera");
+  document.hidden = false;
+
+  autoRetried = false; clock += 200000;
+  await attempt("E-002"); assert.equal(tick, null, "the last live view is long over");
+})().catch((err) => { console.error(err); process.exit(1); });
+""", "one retry, after a wait, only when nothing arrived soon after another live view")
+    start = _function(page, "startPlayer")
+    check(start.index("stopPlayer();") < start.index("sessionId = newSessionId();")
+          < start.index("startDiagnostics();"), "each attempt reports under its own session")
+
+
 def main() -> int:
+    test_retry_after_recent_live_view()
     test_freeze_watch()
     test_offer_diagnostics()
     test_javascript_parses()

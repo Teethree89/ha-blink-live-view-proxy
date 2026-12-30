@@ -64,7 +64,7 @@ from .devices import (
     snap_picture,
 )
 from .experiments import ExperimentStore, apply_user_agent
-from .hls import HlsManager
+from .hls import HlsManager, playable_target_duration
 from .liveview_cache import ensure_last_liveview_mp4, find_last_liveview
 from .ptt import liveview_session_key, ptt_handler
 from .util import liveview_filename, parse_blink_time
@@ -800,6 +800,9 @@ async def clip_thumbnail_handler(request: web.Request) -> web.FileResponse:
         },
     )
 
+# How often a stream with nothing to send checks that its viewer is still there.
+VIEWER_CHECK_SECONDS = 0.5
+
 async def mpegts_handler(request: web.Request) -> web.StreamResponse:
     check_authorized(request)
     _require_client(request)
@@ -859,6 +862,13 @@ async def mpegts_handler(request: web.Request) -> web.StreamResponse:
         reader, writer = await asyncio.open_connection(liveview.host, liveview.port)
         deadline = time.monotonic() + max_seconds if max_seconds > 0 else None
         while True:
+            # A viewer who left is otherwise only noticed by a failed write, so
+            # a camera that sent nothing kept its Blink session open until the
+            # session limit, in the way of the next attempt.
+            if request.transport is None or request.transport.is_closing():
+                LOGGER.info("MPEG-TS client disconnected for %s", slug)
+                break
+            wait = VIEWER_CHECK_SECONDS
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -868,20 +878,17 @@ async def mpegts_handler(request: web.Request) -> web.StreamResponse:
                         slug,
                     )
                     break
-                chunk = await asyncio.wait_for(
-                    reader.read(188 * 64),
-                    timeout=remaining,
-                )
-            else:
-                chunk = await reader.read(188 * 64)
+                wait = min(wait, remaining)
+            try:
+                chunk = await asyncio.wait_for(reader.read(188 * 64), timeout=wait)
+            except asyncio.TimeoutError:
+                continue
             if not chunk:
                 break
             if cache_handle is not None:
                 cache_handle.write(chunk)
                 bytes_written += len(chunk)
             await response.write(chunk)
-    except asyncio.TimeoutError:
-        LOGGER.info("MPEG-TS read timeout at session limit for %s", slug)
     except (ConnectionResetError, asyncio.CancelledError, BrokenPipeError):
         LOGGER.info("MPEG-TS client disconnected for %s", slug)
     finally:
@@ -1045,7 +1052,7 @@ async def hls_playlist_handler(request: web.Request) -> web.Response:
     if browser_session:
         session.register_liveview_key(liveview_session_key(slug, browser_session))
 
-    text = session.playlist.read_text(encoding="utf-8")
+    text = playable_target_duration(session.playlist.read_text(encoding="utf-8"))
     token = request.query.get("token") if request.app.get("proxy_token") else None
     text = rewrite_playlist_for_token(text, token)
     return web.Response(

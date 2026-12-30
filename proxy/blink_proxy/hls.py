@@ -7,6 +7,8 @@ import contextlib
 import datetime
 import logging
 import os
+import re
+import secrets
 import shutil
 import time
 from pathlib import Path
@@ -20,13 +22,31 @@ from .util import liveview_filename
 
 LOGGER = logging.getLogger(LOGGER_NAME)
 
+_TARGET_DURATION = re.compile(r"^#EXT-X-TARGETDURATION:0\s*$", re.MULTILINE)
+
+
+def playable_target_duration(text: str) -> str:
+    """The playlist with a target duration of 0 raised to 1.
+
+    ffmpeg rounds the longest segment listed to whole seconds. A live view
+    restarted within a few seconds joins the camera's running stream between
+    two keyframes, and ffmpeg then opens with segments of a frame or so, which
+    round to 0. Apple's player refuses that playlist outright (media error 4,
+    E-007) without asking for a segment. The target is only an upper bound, so
+    1 is true of those segments too.
+    """
+    return _TARGET_DURATION.sub("#EXT-X-TARGETDURATION:1", text)
+
+
 class HlsSession:
     """Owns the Blink live-view and ffmpeg process for one HLS camera session."""
 
     def __init__(self, slug: str, manager: "HlsManager"):
         self.slug = slug
         self.manager = manager
-        self.directory = manager.root_dir / slug
+        # Its own directory, not the camera's: a restart can begin while the
+        # session before it is still closing, which removes its files last.
+        self.directory = manager.root_dir / slug / secrets.token_hex(4)
         self.playlist = self.directory / "index.m3u8"
         self.log_path = self.directory / "ffmpeg.log"
         self.liveview: LiveViewHandle | None = None
@@ -57,11 +77,15 @@ class HlsSession:
         self.active_liveview_keys.add(key)
 
     async def start(self) -> None:
-        if self.directory.exists():
-            shutil.rmtree(self.directory)
+        self._clear_leftovers()
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.manager.directories.add(self.directory)
 
-        self.liveview = await self.manager.broker.start_liveview(self.slug)
+        try:
+            self.liveview = await self.manager.broker.start_liveview(self.slug)
+        except BaseException:
+            self._remove_directory()
+            raise
         segment_pattern = self.directory / "segment_%05d.ts"
 
         cache_args: list[str] = []
@@ -138,14 +162,33 @@ class HlsSession:
         except Exception:
             if self.liveview is not None:
                 await self.liveview.close()
-            if self.directory.exists():
-                shutil.rmtree(self.directory)
+            self._remove_directory()
             raise
         finally:
             # ffmpeg holds its own duplicate of the descriptor, so the parent
             # copy is finished with either way.
             log_handle.close()
         LOGGER.info("Started ffmpeg HLS session for %s in %s", self.slug, self.directory)
+
+    def _clear_leftovers(self) -> None:
+        """Remove what a proxy that did not shut down cleanly left behind."""
+        with contextlib.suppress(OSError):
+            for path in self.directory.parent.iterdir():
+                if path in self.manager.directories:
+                    continue  # a session still running, or still closing
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink()
+
+    def _remove_directory(self) -> None:
+        """Remove this session's files, and only this session's."""
+        self.manager.directories.discard(self.directory)
+        if self.directory.exists():
+            shutil.rmtree(self.directory)
+        # Fails, as it should, while another session has files here.
+        with contextlib.suppress(OSError):
+            self.directory.parent.rmdir()
 
     def _ffmpeg_error_tail(self, limit: int = 600) -> str:
         """Return the end of ffmpeg's stderr, or "" if there is nothing to show."""
@@ -232,8 +275,7 @@ class HlsSession:
         if self.liveview is not None:
             await self.liveview.close()
         self._finalize_cache()
-        if self.directory.exists():
-            shutil.rmtree(self.directory)
+        self._remove_directory()
         LOGGER.info("Stopped HLS session for %s", self.slug)
         if self.manager.on_session_stopped is not None:
             self.manager.on_session_stopped(self.slug)
@@ -297,6 +339,8 @@ class HlsManager:
         )
         self.active_liveviews = active_liveviews if active_liveviews is not None else {}
         self.sessions: dict[str, HlsSession] = {}
+        # Every directory a session is using, including one still closing.
+        self.directories: set[Path] = set()
         self.lock = asyncio.Lock()
         # Told the slug of every session that stops, so settings held back
         # during it can be written; see routes.schedule_deferred_flush.

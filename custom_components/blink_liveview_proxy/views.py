@@ -1564,9 +1564,10 @@ const accessToken = {token_json};
 const pttSupported = {ptt_supported};
 // "Warm up camera before starting", from the Blink Proxy panel (#91).
 const warmUp = {warm_up_json};
-const sessionId = window.crypto && crypto.randomUUID
+const newSessionId = () => (window.crypto && crypto.randomUUID
   ? crypto.randomUUID()
-  : `${{Date.now()}}-${{Math.random().toString(36).slice(2)}}`;
+  : `${{Date.now()}}-${{Math.random().toString(36).slice(2)}}`);
+let sessionId = newSessionId();
 const video = document.getElementById("video");
 const overlay = document.getElementById("overlay");
 const spinner = document.getElementById("spinner");
@@ -1596,6 +1597,9 @@ let transport = "";
 // Bumped whenever the player is torn down, so a start that was waiting on the
 // network can tell it has been ended or replaced in the meantime.
 let playerGeneration = 0;
+// Counts down to the one automatic retry; see retryAfterRecentLiveView.
+let retryTimer = null;
+let autoRetried = false;
 let talkWs = null;
 let talkStream = null;
 let talkContext = null;
@@ -2051,6 +2055,10 @@ async function stopTalk(event) {{
 }}
 
 async function saveLastView() {{
+  if (retryTimer) {{
+    cancelRetry();
+    statusText.textContent = "Live view ended. Save it, or start again.";
+  }}
   const originalText = save.textContent;
   save.disabled = true;
   save.textContent = "Saving MP4";
@@ -2094,10 +2102,61 @@ async function endCurrentStream() {{
 // is always closed and its recording always finalized before Save MP4 is
 // offered - whether the viewer ended it, the timer elapsed, or the camera did.
 async function endSession(message) {{
+  if (diag && diag.played) rememberLiveViewEnded();
+  const noVideo = !!(lastFailure && diag && !diag.played && !diag.buffered && !bytesArrived
+    && RETRY_CODES.has(lastFailure.code));
   stopPlayer();
+  const generation = playerGeneration;
   setLoading("Ending live view");
   await stopUpstream();
   setEnded(message);
+  if (noVideo && generation === playerGeneration) retryAfterRecentLiveView(message);
+}}
+
+// A new live view asked for about five seconds after the last one closed can
+// be accepted by Blink and then get no video at all, while one asked for half
+// a minute later starts normally. So when nothing arrived and this camera was
+// being watched shortly before, wait that long and try again, once. The wait
+// is here, not in the proxy, because an iPhone gives up on a stream that has
+// not started after about 20 seconds.
+const RETRY_CODES = new Set(["E-002", "E-005", "E-007"]);
+const RETRY_WAIT_SECONDS = 30;
+const RETRY_RECENT_MS = 120000;
+const ENDED_KEY = `blink-liveview-ended:${{slug}}`;
+
+// Kept on the device, so closing and reopening the dialog still counts.
+function rememberLiveViewEnded() {{
+  try {{ window.localStorage.setItem(ENDED_KEY, String(Date.now())); }} catch (err) {{}}
+}}
+
+function cancelRetry() {{
+  if (retryTimer) clearInterval(retryTimer);
+  retryTimer = null;
+}}
+
+function retryAfterRecentLiveView(message) {{
+  let ended = 0;
+  try {{ ended = Number(window.localStorage.getItem(ENDED_KEY)) || 0; }} catch (err) {{}}
+  const since = diag ? diag.wall - ended : Infinity;
+  if (autoRetried || since < 0 || since > RETRY_RECENT_MS) return;
+  autoRetried = true;
+  cancelRetry();
+  let left = RETRY_WAIT_SECONDS;
+  const show = () => {{
+    statusText.textContent = `${{message}} The camera may still be closing the last live view. Trying again in ${{left}} s.`;
+  }};
+  show();
+  retryTimer = setInterval(() => {{
+    left -= 1;
+    if (left > 0) {{
+      show();
+      return;
+    }}
+    cancelRetry();
+    // Nobody is looking, so do not wake the camera for them.
+    if (document.hidden) statusText.textContent = message;
+    else startPlayer();
+  }}, 1000);
 }}
 
 function setLoading(message) {{
@@ -2125,6 +2184,7 @@ function setEnded(message) {{
 
 function stopPlayer() {{
   playerGeneration += 1;
+  cancelRetry();
   stopTalk();
   // Tearing the player down fires events of its own (emptied, abort) that
   // are not part of what went wrong.
@@ -2688,6 +2748,9 @@ async function warmHls() {{
 
 async function startPlayer() {{
   stopPlayer();
+  // Each attempt is its own live view: under one id, a restart's report also
+  // held the segments of the live view before it, and blamed the wrong step.
+  sessionId = newSessionId();
   bytesArrived = false;
   tapNeeded = false;
   transport = "";
@@ -2825,7 +2888,10 @@ async function startPlayer() {{
   }}, (seconds + 5) * 1000);
 }}
 
-restart.addEventListener("click", startPlayer);
+restart.addEventListener("click", () => {{
+  autoRetried = false;
+  startPlayer();
+}});
 save.addEventListener("click", saveLastView);
 diagButton.addEventListener("click", copyDiagnostics);
 endButton.addEventListener("click", endCurrentStream);
@@ -3285,6 +3351,7 @@ window.addEventListener("message", (event) => {{
 }});
 
 window.__blinkStopPlayer = () => {{
+  if (diag && diag.played && !diag.closed) rememberLiveViewEnded();
   try {{ stopPlayer(); }} catch (err) {{}}
   // Closing the dialog should free the camera too, not leave it streaming to
   // nobody until the idle timeout elapses.
@@ -3651,7 +3718,7 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
         if server is not None and server.get("slug") != slug:
             server = None
         code = safe_code(client.get("code"))
-        blink_session = await self._blink_session(slug, client)
+        blink_session = await self._blink_session(slug, client, server)
         summary = verdict(server, client, blink_session)
         reported = client
         if slow_download(blink_session):
@@ -3708,7 +3775,9 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
             answer["detail"] = f"{kbps:.0f} KB/s" if isinstance(kbps, (int, float)) else ""
         return web.json_response(answer, headers={"Cache-Control": "no-store"})
 
-    async def _blink_session(self, slug: str, client: dict[str, Any]) -> dict[str, Any] | None:
+    async def _blink_session(
+        self, slug: str, client: dict[str, Any], server: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         """How the proxy's last Blink session for this camera went, if it was this one."""
         try:
             info = await asyncio.wait_for(
@@ -3718,7 +3787,11 @@ class BlinkLiveviewProxyDiagnosticsView(HomeAssistantView):
             return None
         if not isinstance(info, dict):
             return None
-        return blink_session_for(info.get("last_session"), client)
+        return blink_session_for(
+            info.get("last_session"),
+            client,
+            first_request=(server or {}).get("started_wall"),
+        )
 
 
 class BlinkLiveviewProxyPanelDiagnosticsView(HomeAssistantView):

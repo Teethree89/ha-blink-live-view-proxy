@@ -540,13 +540,21 @@ SLOW_DOWNLOAD_CODE = "E-012"
 
 
 def blink_session_for(
-    session: Any, client: dict[str, Any], now: float | None = None
+    session: Any,
+    client: dict[str, Any],
+    now: float | None = None,
+    first_request: float | None = None,
 ) -> dict[str, Any] | None:
     """The proxy's record of the Blink session behind this player's attempt.
 
     The proxy keeps only each camera's last session, so it is believed only
     when it opened within two minutes of the player starting, and only for a
     report about a failure in the last half hour.
+
+    `first_request` is when this attempt first reached Home Assistant. A session
+    that opened before it belongs to an earlier attempt, which a quick restart
+    would otherwise be reported with. A few seconds are allowed for clocks that
+    disagree.
     """
     if not isinstance(session, dict):
         return None
@@ -556,6 +564,8 @@ def blink_session_for(
     if not isinstance(opened, (int, float)) or not isinstance(started, (int, float)):
         return None
     if abs(opened - started / 1000) > 120 or now - opened > 1800:
+        return None
+    if first_request is not None and opened < first_request - 3:
         return None
     return session
 

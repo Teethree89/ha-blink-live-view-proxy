@@ -136,6 +136,9 @@ jobs:
       - name: Add-on HLS playlist route errors and type
         run: python tests/test_hls_playlist_route.py
 
+      - name: Restarting a live view soon after the last one
+        run: python tests/test_live_view_restart.py
+
       - name: Live view trace and diagnostics tests
         run: python tests/test_liveview_trace.py
 

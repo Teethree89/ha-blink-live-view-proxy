@@ -9,6 +9,24 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## [Unreleased]
+
+### Fixed
+
+- **E-007 when restarting on an iPhone or iPad.** Restarted within a few
+  seconds, a live view joins the camera's running stream between two keyframes.
+  The playlist then announced a segment length of 0 seconds, which Apple's
+  player refuses. It now announces at least 1.
+- **A live view that gets no video soon after the last one.** Blink can accept
+  a restart a few seconds after a live view closed and then send nothing. The
+  player now waits 30 seconds and tries once more by itself.
+- **Leaving a desktop live view that has no video.** The proxy now ends the
+  Blink session at once. It used to keep it open until the session limit.
+- **Restarting while the last live view is still closing** no longer costs the
+  new one its files on the HLS path.
+- **Diagnostics describe one attempt.** After a restart, a report could include
+  the live view before it, and blame the wrong step.
+
 ## [1.8.0] — 2026-12-29
 
 ### Added
