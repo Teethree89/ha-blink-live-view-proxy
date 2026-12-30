@@ -17,6 +17,10 @@ used.
   seconds, a live view joins the camera's running stream between two keyframes.
   The playlist then announced a segment length of 0 seconds, which Apple's
   player refuses. It now announces at least 1.
+- **Restarting right after using Talk.** Blink keeps the old live view going for
+  up to about ten seconds, joins the new one to it, and then ends both. The
+  proxy now waits for that and opens a fresh live view, so the picture takes a
+  few seconds longer but stays.
 - **A live view that gets no video soon after the last one.** Blink can accept
   a restart a few seconds after a live view closed and then send nothing. The
   player now waits 30 seconds and tries once more by itself.

@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable
 
@@ -341,13 +342,15 @@ class HlsManager:
         self.sessions: dict[str, HlsSession] = {}
         # Every directory a session is using, including one still closing.
         self.directories: set[Path] = set()
-        self.lock = asyncio.Lock()
+        # One per camera: opening a live view can take many seconds, which
+        # must not hold up another camera's playlist or segments.
+        self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         # Told the slug of every session that stops, so settings held back
         # during it can be written; see routes.schedule_deferred_flush.
         self.on_session_stopped: Callable[[str], Any] | None = None
 
     async def get_or_start(self, slug: str) -> HlsSession:
-        async with self.lock:
+        async with self.locks[slug]:
             session = self.sessions.get(slug)
             if session and not session.is_running():
                 await session.stop()
@@ -360,7 +363,7 @@ class HlsManager:
             return session
 
     async def get_existing(self, slug: str) -> HlsSession | None:
-        async with self.lock:
+        async with self.locks[slug]:
             session = self.sessions.get(slug)
             if session:
                 session.touch()
@@ -376,7 +379,7 @@ class HlsManager:
         live view is not finalized until then either, so anything asking to
         save what was just watched finds nothing and gives up long before.
         """
-        async with self.lock:
+        async with self.locks[slug]:
             session = self.sessions.pop(slug, None)
         if session is None:
             return False
@@ -389,17 +392,15 @@ class HlsManager:
             await asyncio.sleep(5)
             now = time.monotonic()
             stale: list[tuple[str, HlsSession]] = []
-            async with self.lock:
-                for slug, session in list(self.sessions.items()):
-                    if now - session.last_touch > idle_timeout or not session.is_running():
-                        stale.append((slug, session))
-                        self.sessions.pop(slug, None)
+            for slug, session in list(self.sessions.items()):
+                if now - session.last_touch > idle_timeout or not session.is_running():
+                    stale.append((slug, session))
+                    self.sessions.pop(slug, None)
             for _slug, session in stale:
                 await session.stop()
 
     async def stop_all(self) -> None:
-        async with self.lock:
-            sessions = list(self.sessions.values())
-            self.sessions.clear()
+        sessions = list(self.sessions.values())
+        self.sessions.clear()
         for session in sessions:
             await session.stop()

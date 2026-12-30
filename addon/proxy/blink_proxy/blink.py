@@ -1140,6 +1140,15 @@ class LiveViewHandle:
             LIVEVIEW_INLINE_COMMAND_LIGHTS_ON if on else LIVEVIEW_INLINE_COMMAND_LIGHTS_OFF
         )
 
+# Blink keeps a live view going for a while after the proxy closes it, reliably
+# so once push-to-talk was used, and a new one asked for in that time joins it.
+# Then Blink ends it, taking the new viewer along: measured 2 to 10 seconds
+# after the close. A joined session still going after this long is staying.
+LINGER_SECONDS = 12.0
+# How long after such an ending to ask again. That one opened normally.
+REOPEN_PAUSE_SECONDS = 1.0
+
+
 class BlinkStreamBroker:
     """Starts one Blink live-view session per consumer."""
 
@@ -1149,11 +1158,49 @@ class BlinkStreamBroker:
         # How each camera's last IMMI live view went, by slug: its download
         # speed and any cause code. Kept in memory only; see outcome().
         self.outcomes: dict[str, dict[str, Any]] = {}
+        # When each camera's last session ended, on the monotonic clock.
+        self._ended_at: dict[str, float] = {}
+
+    def _session_ended(self, slug: str, outcome: dict[str, Any]) -> None:
+        self.outcomes[slug] = outcome
+        self._ended_at[slug] = time.monotonic()
 
     async def start_liveview(self, slug: str) -> LiveViewHandle:
+        """Open a live view, and not one that is about to be taken away."""
+        ended_at = self._ended_at.get(slug)
+        liveview, joined = await self._open_liveview(slug)
+        if not joined or ended_at is None:
+            return liveview
+        # Joined, with a session of our own just closed: most likely that one.
+        # Someone else watching in the Blink app looks the same, but lasts.
+        remaining = ended_at + LINGER_SECONDS - time.monotonic()
+        if remaining <= 0:
+            return liveview
+        LOGGER.info(
+            "The live view for %s joined one that is still closing; waiting up to "
+            "%.0fs to see whether it lasts",
+            slug,
+            remaining,
+        )
+        try:
+            done, _pending = await asyncio.wait({liveview.feed_task}, timeout=remaining)
+        except asyncio.CancelledError:
+            await liveview.close()
+            raise
+        if not done:
+            return liveview
+        await liveview.close()
+        await asyncio.sleep(REOPEN_PAUSE_SECONDS)
+        LOGGER.info("Blink ended it, so opening a new live view for %s", slug)
+        liveview, _joined = await self._open_liveview(slug)
+        return liveview
+
+    async def _open_liveview(self, slug: str) -> tuple[LiveViewHandle, bool]:
+        """Ask Blink for a live view. True with it if it joined a running one."""
         camera = self.client.camera_for_slug(slug)
         response = await self._request_liveview(camera)
         server = str(response.get("server", ""))
+        joined = response.get("first_joiner") is False
 
         # Blink hands some cameras an rtsps:// URL instead of immis://; see
         # rtsp.py for why handing that URL to ffmpeg does not work.
@@ -1179,7 +1226,7 @@ class BlinkStreamBroker:
             )
             return LiveViewHandle(
                 stream=rtsp_stream, feed_task=feed_task, config=self.client.config
-            )
+            ), joined
 
         if not server:
             # Distinct from "unsupported": Blink intermittently returns no
@@ -1201,7 +1248,7 @@ class BlinkStreamBroker:
             stats_mode=liveview_stats_from_config(self.client.config),
             user_agent_mode=blink_user_agent_from_config(self.client.config),
         )
-        stream.outcome_sink = lambda outcome: self.outcomes.__setitem__(slug, outcome)
+        stream.outcome_sink = lambda outcome: self._session_ended(slug, outcome)
         await stream.start(host="127.0.0.1", port=None)
         feed_task = asyncio.create_task(stream.feed(), name=f"blink-feed-{slug}")
         LOGGER.info(
@@ -1209,7 +1256,9 @@ class BlinkStreamBroker:
             slug,
             redact_liveview_response(response),
         )
-        return LiveViewHandle(stream=stream, feed_task=feed_task, config=self.client.config)
+        return LiveViewHandle(
+            stream=stream, feed_task=feed_task, config=self.client.config
+        ), joined
 
     async def _request_liveview(self, camera: Any) -> dict[str, Any]:
         prefer_v6 = bool(self.client.config.get("prefer_v6_liveview", True))
