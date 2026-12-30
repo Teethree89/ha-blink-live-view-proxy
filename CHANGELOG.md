@@ -11,6 +11,8 @@ used.
 
 ## [Unreleased]
 
+## [1.8.1] — 2026-12-30
+
 ### Fixed
 
 - **E-007 when restarting on an iPhone or iPad.** Restarted within a few
