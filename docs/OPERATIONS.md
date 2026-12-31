@@ -56,7 +56,7 @@ no Media Source Extensions and use native HLS. The add-on log shows which: an
 | Code | Path | What happened | Look at |
 |---|---|---|---|
 | `E-001b` | — | The browser has neither Media Source Extensions nor native HLS, so it cannot play either stream. | A different browser. |
-| `E-002` | MPEG-TS | Nothing arrived in 30 seconds. | The add-on log: did the live view start, and did Blink answer? |
+| `E-002` | MPEG-TS | Nothing arrived in 30 seconds. Soon after another live view of the same camera, the player waits 30 seconds and tries once more by itself. | The add-on log: did the live view start, and did Blink answer? |
 | `E-003` | MPEG-TS | Data arrived for 30 seconds but no picture started. | The stream itself: a codec or an announced track the browser waits for ([#80]). |
 | `E-004` | MPEG-TS | mpegts.js raised an error. The detail is its error type and kind, and the HTTP status if there was one: `NetworkError: HttpStatusCodeInvalid 503` is the proxy refusing the stream. | The detail first, then the add-on log at that time. |
 | `E-005` | HLS | Nothing was buffered in 30 seconds. Either the camera never started, or the device stopped asking for video. On iOS 18 the usual cause is a stream met cold; turn on **Warm up camera before starting** (Blink Proxy → Overview → Live view), and the message says so while it is off. | The add-on log. `Cached the HLS live view` means the camera did send; no `/hls/segment_*.ts` requests means the device never asked ([#91]). |
