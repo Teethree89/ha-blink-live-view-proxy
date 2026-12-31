@@ -49,6 +49,7 @@ def facts(**overrides) -> dict:
             "python": "3.12.3",
             "blinkpy": "0.25.9",
             "ffmpeg": "/usr/bin/ffmpeg",
+            "webrtc": {"state": "not_needed", "detail": "No camera on this account uses WebRTC."},
         },
         "resource_url": RESOURCE_URL,
         "legacy_resource_url": LEGACY_RESOURCE_URL,
@@ -85,13 +86,14 @@ def test_shape() -> None:
         "integration_update",
         "blinkpy",
         "ffmpeg",
+        "webrtc",
         "dashboard_resource",
         "button_card",
         "auto_entities",
         "secure_context",
     }
     result = build(facts())
-    check(set(row["key"] for row in result) == keys, "all eight checks are present")
+    check(set(row["key"] for row in result) == keys, "all nine checks are present")
     check(
         len({row["key"] for row in result}) == len(result),
         "no two checks share a key",
@@ -118,7 +120,7 @@ def test_all_green() -> None:
     result = build(facts())
     check(all(row["state"] == OK for row in result), "every check passes")
     summary = summarize(result)
-    check(summary == {"total": 8, "ok": 8, "missing": 0, "unknown": 0, "blocking": 0},
+    check(summary == {"total": 9, "ok": 9, "missing": 0, "unknown": 0, "blocking": 0},
           f"the summary counts them all as ready ({summary})")
 
 
@@ -157,6 +159,33 @@ def test_ffmpeg() -> None:
           "a resolved binary is reported by path")
     missing = rows(environment={"blinkpy": "0.25.9", "ffmpeg": None})
     check(missing["ffmpeg"]["state"] == MISSING, "an unresolvable binary fails")
+
+
+def test_webrtc() -> None:
+    print("\nWebRTC live view packages")
+    environment = facts()["environment"]
+    expected = {
+        "installed": OK,
+        "not_needed": OK,
+        "installing": UNKNOWN,
+        "failed": MISSING,
+        "missing": MISSING,
+    }
+    for reported, state in expected.items():
+        detail = f"the proxy says {reported}"
+        row = rows(environment={**environment,
+                                "webrtc": {"state": reported, "detail": detail}})["webrtc"]
+        check(row["state"] == state and row["detail"] == detail,
+              f"{reported} reads as {state}, with the proxy's own detail")
+    absent = {key: value for key, value in environment.items() if key != "webrtc"}
+    check(rows(environment=absent)["webrtc"]["state"] == UNKNOWN,
+          "a proxy that does not report it is unknown, not missing")
+    check(rows(environment=None)["webrtc"]["state"] == UNKNOWN,
+          "and so is a proxy that reports no environment")
+    failed = build(facts(environment={**environment,
+                                      "webrtc": {"state": "failed", "detail": "offline"}}))
+    check(summarize(failed)["blocking"] == 0,
+          "a failed install is never blocking: only one camera model needs it")
 
 
 def test_old_proxy_is_not_a_failure() -> None:
@@ -321,6 +350,7 @@ def main() -> int:
         test_no_official_integration_row,
         test_blinkpy,
         test_ffmpeg,
+        test_webrtc,
         test_old_proxy_is_not_a_failure,
         test_dashboard_resource,
         test_frontend_cards,
