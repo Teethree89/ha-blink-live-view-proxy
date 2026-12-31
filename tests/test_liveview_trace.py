@@ -190,6 +190,7 @@ async def fake_open(_client, path: str, _query=None, _headers=None):
     return FakeUpstream(action if isinstance(action, bytes) else b"")
 
 
+REAL_OPEN = views._open_proxy_response
 views._open_proxy_response = fake_open
 views._client = lambda _hass: types.SimpleNamespace(
     _session=types.SimpleNamespace(post=lambda *a, **k: RefusingPost()),
@@ -337,6 +338,42 @@ async def scenario_mpegts_not_ready() -> None:
           and "not ready" in result["verdict"], "the verdict explains a 503", result["verdict"])
     check("mpegts 503" in result["report"] and "signing in" in result["report"],
           "the report keeps the add-on's reason", result["report"])
+
+
+class NotReadyResponse:
+    """The add-on's 503, as _open_proxy_response reads it."""
+
+    status = 503
+
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = headers
+
+    async def text(self) -> str:
+        return "still installing\n"
+
+    def close(self) -> None:
+        pass
+
+
+async def scenario_not_ready_retry_after() -> None:
+    print("\n503 from the add-on, with and without Retry-After")
+    for headers, expected in (({"Retry-After": "10"}, "10"), ({}, None)):
+        async def get(*_args, response=NotReadyResponse(headers), **_kwargs):
+            return response
+        client = types.SimpleNamespace(
+            _session=types.SimpleNamespace(get=get),
+            proxy_url=lambda path, query=None: path,
+            auth_headers=lambda: {},
+        )
+        try:
+            await REAL_OPEN(client, "/cameras/front_door/mpegts")
+            raised = None
+        except web.HTTPServiceUnavailable as error:
+            raised = error
+        check(raised is not None and raised.text == "still installing\n"
+              and raised.headers.get("Retry-After") == expected,
+              f"the 503 is passed on, Retry-After {expected or 'absent'}",
+              raised and dict(raised.headers))
 
 
 async def scenario_boundaries() -> None:
@@ -739,6 +776,7 @@ async def run_all() -> None:
     await scenario_refused_playlist()
     await scenario_segments_delivered()
     await scenario_mpegts_not_ready()
+    await scenario_not_ready_retry_after()
     await scenario_boundaries()
     await scenario_history()
     await scenario_settings()
