@@ -11,6 +11,25 @@ used.
 
 ## [Unreleased]
 
+### Added
+
+- **Live view on the Blink Mini Pan-Tilt 2K+.** Blink serves this camera
+  (`dunlin`) over WebRTC instead of IMMI, so its live view failed with
+  "Mini is offline". The proxy now opens a video-only WebRTC session for it
+  and serves the same `/mpegts` and HLS streams as every other camera. A Mini
+  that Blink refuses with the same code 1929 is tried over WebRTC too, if Blink
+  lists a Ring device id for it. This needs `aiortc` and `av`, which are not in
+  the image: the add-on and the Docker image download them into `/data/webrtc/`
+  once, in the background, after an account with that camera signs in (about
+  43 MB, about 120–170 MB on disk), so every other install stays the size it
+  was. While they install, a live view of that camera answers 503 with
+  `Retry-After`, which the integration now passes on; if they cannot be
+  installed, it answers 502 with the reason.
+  systemd installs add them with `scripts/install-proxy.sh --webrtc`, on
+  Python 3.11 or newer. Tested live on aarch64; amd64 passes the offline tests
+  but is not yet tested with a live session.
+  [Transports](docs/CONFIGURATION.md#live-view-transports)
+
 ## [1.8.1] — 2026-12-30
 
 ### Fixed
