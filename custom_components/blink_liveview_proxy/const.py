@@ -97,4 +97,5 @@ PLATFORMS = [
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.EVENT,
+    Platform.LIGHT,
 ]
