@@ -19,7 +19,7 @@ from typing import Any
 
 from aiohttp import web
 
-from . import debuglog, report, selfupdate
+from . import debuglog, report, selfupdate, webrtc_deps
 from .auth import (
     check_auth_control_authorized,
     check_authorized,
@@ -234,6 +234,9 @@ def _environment(config: dict[str, Any]) -> dict[str, Any]:
     Read on each request rather than cached: `ffmpeg` is a config value, and
     someone who installs it while the proxy runs should see the dashboard clear
     on the next poll instead of after a restart.
+
+    `webrtc` says whether WebRTC live view's packages are installed, installing,
+    failed, or not needed by any camera on the account (webrtc_deps.py).
     """
     try:
         blinkpy = package_version("blinkpy")
@@ -245,6 +248,7 @@ def _environment(config: dict[str, Any]) -> dict[str, Any]:
         "python": platform.python_version(),
         "blinkpy": blinkpy,
         "ffmpeg": shutil.which(str(config.get("ffmpeg") or "ffmpeg")),
+        "webrtc": webrtc_deps.PACKAGES.status(),
     }
 
 async def status_handler(request: web.Request) -> web.Response:
@@ -265,6 +269,9 @@ async def status_handler(request: web.Request) -> web.Response:
     expiration = client_status["token_expiration"]
     authorized = is_authorized(request)
     token_configured = bool(request.app.get("proxy_token"))
+    if authorized:
+        # Imports aiortc and av the first time they are found, in a thread.
+        await webrtc_deps.PACKAGES.load()
     return web.json_response(
         {
             **client_status,
@@ -312,6 +319,7 @@ async def report_handler(request: web.Request) -> web.Response:
     """
     check_authorized(request)
     config = request.app["config"]
+    await webrtc_deps.PACKAGES.load()
     recent = report.recent_log()
     started = datetime.datetime.fromtimestamp(PROCESS_STARTED_AT).astimezone()
     return web.json_response(
@@ -832,6 +840,12 @@ async def mpegts_handler(request: web.Request) -> web.StreamResponse:
         liveview = await broker.start_liveview(slug)
     except KeyError as exc:
         raise web.HTTPNotFound(text=f"Unknown camera slug: {slug}\n") from exc
+    except webrtc_deps.PackagesInstalling as exc:
+        raise web.HTTPServiceUnavailable(
+            text=f"{exc}\n", headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
+    except webrtc_deps.PackagesUnavailable as exc:
+        raise web.HTTPBadGateway(text=f"{exc}\n") from exc
     request.app["active_liveviews"][active_key] = liveview
     reader: asyncio.StreamReader | None = None
     writer: asyncio.StreamWriter | None = None
@@ -1038,6 +1052,12 @@ async def hls_playlist_handler(request: web.Request) -> web.Response:
         session = await manager.get_or_start(slug)
     except KeyError as exc:
         raise web.HTTPNotFound(text=f"Unknown camera slug: {slug}\n") from exc
+    except webrtc_deps.PackagesInstalling as exc:
+        raise web.HTTPServiceUnavailable(
+            text=f"{exc}\n", headers={"Retry-After": str(exc.retry_after)}
+        ) from exc
+    except webrtc_deps.PackagesUnavailable as exc:
+        raise web.HTTPBadGateway(text=f"{exc}\n") from exc
     # wait_ready() raises when the camera never produced a playlist in time, or
     # ffmpeg died. Left to escape, either came back as a bare 500 ("Server got
     # itself in trouble"), which reads as the proxy crashing.
@@ -1275,6 +1295,14 @@ async def make_app(
         app["client"] = client
         broker.client = client
         apply_user_agent(getattr(client, "session", None), config)
+        if client is not None:
+            # In the background: a Mini Pan-Tilt 2K+ needs aiortc and av,
+            # which the add-on and Docker images do not carry. A fault here
+            # may cost WebRTC live view, never the sign-in.
+            try:
+                webrtc_deps.PACKAGES.prepare(client.webrtc_camera_slugs())
+            except Exception:  # noqa: BLE001 - only WebRTC live view depends on it
+                LOGGER.exception("Could not prepare the WebRTC live view packages")
 
     auth_controller = AuthenticationController(
         config,
@@ -1356,6 +1384,7 @@ async def make_app(
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await webrtc_deps.PACKAGES.close()
             await auth_controller.close()
 
     app.cleanup_ctx.append(cleanup_context)

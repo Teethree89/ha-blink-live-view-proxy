@@ -16,7 +16,11 @@
 #   FORCE=1          reinstall even when the tag is already installed
 #
 # Environment understood by install-proxy.sh (BIND_HOST, PROXY_PORT,
-# BLINK_PROXY_TOKEN, INSTALL_WATCHDOG, INSTALL_AUTOUPDATE) is passed through.
+# BLINK_PROXY_TOKEN, INSTALL_WATCHDOG, INSTALL_AUTOUPDATE) is passed through,
+# and so are its arguments: on a new install, `| sudo bash -s -- --webrtc`
+# adds WebRTC live view. A host already on the newest tag stops at "nothing to
+# do" before install-proxy.sh runs, so add it there with
+# `sudo $SRC_DIR/scripts/install-proxy.sh --webrtc`.
 
 set -euo pipefail
 
@@ -127,7 +131,7 @@ fi
 
 echo "Installing $TARGET (currently ${INSTALLED:-unknown})"
 git -C "$SRC_DIR" checkout --quiet "$TARGET"
-exec "$SRC_DIR/scripts/install-proxy.sh"
+exec "$SRC_DIR/scripts/install-proxy.sh" "$@"
 }
 
 # Sourcing this file defines the functions above and runs nothing, which is how

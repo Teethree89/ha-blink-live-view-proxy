@@ -107,6 +107,7 @@ from typing import Any, Callable
 
 import aiohttp
 
+from . import webrtc_deps
 from .constants import LOGGER_NAME
 from .report import SESSION_MARK
 
@@ -164,27 +165,24 @@ class WebRtcError(RuntimeError):
 def _load_media() -> SimpleNamespace:
     """Import aiortc and av, which only this transport needs.
 
-    Kept out of module scope so that a host without them, Python 3.10 above
-    all, still runs every other camera.
+    Imported here rather than at module scope, so other cameras run without
+    them. On the add-on and the Docker image they live under /data
+    (webrtc_deps.py).
     """
     global _MEDIA
     if _MEDIA is not None:
         return _MEDIA
-    try:
-        import av
-        from aiortc import (
-            RTCConfiguration,
-            RTCPeerConnection,
-            RTCRtpReceiver,
-            RTCSessionDescription,
-        )
-        from aiortc.rtcconfiguration import RTCBundlePolicy
-        from aiortc.sdp import candidate_from_sdp
-    except ImportError:
-        raise WebRtcError(
-            "WebRTC live view needs aiortc and av, which need Python 3.11 or "
-            "newer: install requirements-webrtc.txt"
-        ) from None
+    if not webrtc_deps.PACKAGES.activate():
+        raise webrtc_deps.PackagesUnavailable(webrtc_deps.PACKAGES.missing_reason())
+    import av
+    from aiortc import (
+        RTCConfiguration,
+        RTCPeerConnection,
+        RTCRtpReceiver,
+        RTCSessionDescription,
+    )
+    from aiortc.rtcconfiguration import RTCBundlePolicy
+    from aiortc.sdp import candidate_from_sdp
     # aiortc logs every RTP packet at DEBUG and aioice every candidate, with
     # its address. The dashboard's debug switch turns the root logger to
     # DEBUG, so both are held at WARNING here.

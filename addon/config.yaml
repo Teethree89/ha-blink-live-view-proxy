@@ -110,16 +110,19 @@ ports_description:
 # Nothing else is written there, and the file holds only that token.
 # What is worth keeping in a backup, and what is not.
 #
-# All three of these are rebuildable and none is needed to restore an install:
+# All four of these are rebuildable and none is needed to restore an install:
 # the clip cache is clips fetched from Blink with their thumbnails, capped at
-# 512 MB; the live-view cache is recordings of sessions already watched; and
-# hls/ is segments of a stream that is over. Half a gigabyte of video does not
-# belong in every snapshot the user takes. The Blink session, the generated
-# token and the config stay in the backup, which is what a restore needs.
+# 512 MB; the live-view cache is recordings of sessions already watched; hls/
+# is segments of a stream that is over; and webrtc/ is aiortc and av, which are
+# downloaded again after a restore when a camera needs them. Half a gigabyte of
+# video does not belong in every snapshot the user takes. The Blink session, the
+# generated token and the config stay in the backup, which is what a restore
+# needs.
 backup_exclude:
   - clips/
   - liveviews/
   - hls/
+  - webrtc/
 hassio_api: true
 map:
   - data:rw

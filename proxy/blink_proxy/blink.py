@@ -60,6 +60,7 @@ from .constants import (
     WEBRTC_PRODUCT_TYPES,
 )
 from .report import SESSION_MARK
+from . import webrtc_deps
 from .rtsp import BlinkRtspLiveStream
 from .webrtc import BlinkWebRtcLiveStream
 from .tsguard import (
@@ -1038,6 +1039,15 @@ class BlinkClient:
                 return slug
         return normalize_slug(fallback_name)
 
+    def webrtc_camera_slugs(self) -> list[str]:
+        """The cameras on this account that Blink streams only over WebRTC."""
+        blink = self._require_blink()
+        return sorted(
+            self.camera_slug(camera, name)
+            for name, camera in blink.cameras.items()
+            if str(getattr(camera, "product_type", "") or "").casefold() in WEBRTC_PRODUCT_TYPES
+        )
+
     def list_cameras(self) -> list[dict[str, Any]]:
         blink = self._require_blink()
         rows = []
@@ -1314,6 +1324,9 @@ class BlinkStreamBroker:
         return self._ring_device_ids.get(key)
 
     async def _start_webrtc(self, slug: str, ring_id: int) -> LiveViewHandle:
+        # Both routes into WebRTC come through here. Raises for the route to
+        # answer 503 (still installing) or 502 (not available).
+        await webrtc_deps.PACKAGES.ready_for_liveview(slug)
         blink = self.client._require_blink()
         stream = BlinkWebRtcLiveStream(
             session=self.client.session,

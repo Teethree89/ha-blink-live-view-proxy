@@ -18,6 +18,7 @@ import inspect
 import io
 import json
 import logging
+import os
 import pathlib
 import re
 import subprocess
@@ -325,16 +326,19 @@ def test_import_without_media() -> None:
         "sys.modules['av'] = None\n"
         f"sys.path.insert(0, {str(ROOT / 'proxy')!r})\n"
         "import blink_proxy.webrtc as W, blink_proxy.blink, blink_proxy.routes\n"
+        "from blink_proxy.webrtc_deps import PackagesUnavailable\n"
         "try:\n"
         "    W._load_media()\n"
-        "except W.WebRtcError as error:\n"
+        "except PackagesUnavailable as error:\n"
         "    print('REFUSED', error)\n"
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    env = {k: v for k, v in os.environ.items() if k != "BLINK_WEBRTC_PACKAGES_DIR"}
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                            env=env)
     check(result.returncode == 0, "webrtc, blink and routes import without them"
           + ("" if result.returncode == 0 else f": {result.stderr[-300:]}"))
-    check("REFUSED" in result.stdout and "Python 3.11" in result.stdout,
-          "a WebRTC session then says what it needs")
+    check("REFUSED" in result.stdout and "--webrtc" in result.stdout,
+          "a WebRTC session then says how to add them")
 
 
 # ------------------------------------------------- (d) no push-to-talk

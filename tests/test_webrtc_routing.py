@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "proxy"))
 
 from blink_proxy import blink as blink_mod  # noqa: E402
 from blink_proxy import webrtc as webrtc_mod  # noqa: E402
+from blink_proxy import webrtc_deps  # noqa: E402
 from blink_proxy.config import blink_app_user_agent  # noqa: E402
 
 FAILURES: list[str] = []
@@ -273,6 +274,62 @@ async def test_connect_failure() -> None:
     check(FakeWebRtc.made[0].stopped, "and the stream was stopped")
 
 
+class NotReady:
+    """Stands in for webrtc_deps.PACKAGES while aiortc and av are not there."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.asked: list[str] = []
+
+    async def ready_for_liveview(self, slug: str) -> None:
+        self.asked.append(slug)
+        raise self.error
+
+
+async def test_packages_not_ready() -> None:
+    print("\nWebRTC packages still installing, or not available")
+    for error in (webrtc_deps.PackagesInstalling("still installing", 10),
+                  webrtc_deps.PackagesUnavailable("not available")):
+        kind = type(error).__name__
+        packages = NotReady(error)
+        blink_mod.webrtc_deps.PACKAGES = packages
+        for slug, api in (("front_door", FakeBlinkApi()),
+                          ("living_room", FakeBlinkApi(owl=MINI_OFFLINE))):
+            broker, _client = setup(api)
+            try:
+                await broker.start_liveview(slug)
+                raised = None
+            except type(error) as caught:
+                raised = caught
+            check(raised is error and not FakeWebRtc.made,
+                  f"{slug}: {kind} comes out of start_liveview before a session is made")
+        check(packages.asked == ["front_door", "living_room"],
+              f"{kind}: the dunlin and the 1929 route both ask")
+        broker, _client = setup(FakeBlinkApi())
+        await start(broker, "living_room")
+        check(len(FakeImmi.made) == 1 and packages.asked == ["front_door", "living_room"],
+              f"{kind}: a chickadee over IMMI never asks")
+
+
+def test_webrtc_camera_slugs() -> None:
+    print("\nwhich cameras sign-in reports as needing WebRTC")
+    client = blink_mod.BlinkClient(
+        {"auth_file": "blink-auth.json", "cameras": {"porch": {"id": "349"}}},
+        ROOT, None,
+    )
+    client.blink = SimpleNamespace(cameras={
+        "Front Door": FakeCamera("562", "dunlin"),
+        "Living Room": FakeCamera("348", "chickadee"),
+        "Porch Mini": FakeCamera("349", "Dunlin"),
+        "Garage": FakeCamera("350", None),
+    })
+    client.ready = True
+    check(client.webrtc_camera_slugs() == ["front_door", "porch"],
+          "every dunlin, by its configured slug, and nothing else")
+    client.blink.cameras = {"Living Room": FakeCamera("348", "chickadee")}
+    check(client.webrtc_camera_slugs() == [], "an account without one has none")
+
+
 def test_handle_shape() -> None:
     print("\nLiveViewHandle and a real WebRTC stream")
     stream = webrtc_mod.BlinkWebRtcLiveStream(
@@ -286,6 +343,7 @@ async def run() -> None:
     real_api = blink_mod.blink_api
     real_webrtc = blink_mod.BlinkWebRtcLiveStream
     real_immi = blink_mod.TokenAwareBlinkLiveStream
+    real_packages = webrtc_deps.PACKAGES
     blink_mod.BlinkWebRtcLiveStream = FakeWebRtc
     blink_mod.TokenAwareBlinkLiveStream = FakeImmi
     try:
@@ -293,11 +351,14 @@ async def run() -> None:
         await test_immi_unchanged()
         await test_offline_fallback()
         await test_connect_failure()
+        await test_packages_not_ready()
+        test_webrtc_camera_slugs()
         test_handle_shape()
     finally:
         blink_mod.blink_api = real_api
         blink_mod.BlinkWebRtcLiveStream = real_webrtc
         blink_mod.TokenAwareBlinkLiveStream = real_immi
+        webrtc_deps.PACKAGES = real_packages
 
 
 def main() -> int:

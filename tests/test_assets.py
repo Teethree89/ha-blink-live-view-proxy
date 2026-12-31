@@ -290,6 +290,9 @@ def test_proxy_copies_match() -> None:
         shallow=False,
     )
     check(same, "the two example-config.json files match")
+    for name in ("requirements.txt", "requirements-webrtc.txt"):
+        same = filecmp.cmp(ROOT / "proxy" / name, ROOT / "addon/proxy" / name, shallow=False)
+        check(same, f"the two {name} files match")
 
 
 def _token_block() -> str:
@@ -377,6 +380,40 @@ def test_install_token() -> None:
         "$TOKEN_NOTE" in message and "sed -n 's/^BLINK_PROXY_TOKEN=//p'" in message,
         "the installer reports where the token is, and how to read it back",
     )
+
+
+def test_install_webrtc_flag() -> None:
+    print("\ninstaller adds WebRTC live view only with --webrtc, and remembers it")
+    text = (ROOT / "scripts/install-proxy.sh").read_text()
+    start = text.index("WEBRTC=0\n")
+    block = text[start:text.index("\nfi\n", start) + len("\nfi\n")]
+    script = "set -euo pipefail\n" + block + 'echo "webrtc=$WEBRTC"\n'
+
+    def run(etc: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", "-c", script, "probe", *args], capture_output=True, text=True,
+            env={"PATH": os.environ["PATH"], "ETC_DIR": str(etc)},
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        etc = pathlib.Path(tmp)
+        check(run(etc).stdout.strip() == "webrtc=0", "a plain install leaves it out")
+        check(run(etc, "--webrtc").stdout.strip() == "webrtc=1", "--webrtc adds it")
+        (etc / "update.env").write_text("SRC_DIR=/opt/src/x\nWEBRTC=1\n")
+        check(run(etc).stdout.strip() == "webrtc=1",
+              "an opted-in install stays opted in when the updater re-runs it")
+        bogus = run(etc, "--bogus")
+        check(bogus.returncode == 2 and "--webrtc" in bogus.stderr,
+              "an unknown option is refused, naming the one there is")
+    guarded = re.search(
+        r'if \[ "\$WEBRTC" = "1" \]; then\n[^\n]*pip install -r "\$OPT_DIR/requirements-webrtc\.txt"',
+        text,
+    )
+    check(guarded is not None and text.count("pip install -r \"$OPT_DIR/requirements-webrtc") == 1,
+          "requirements-webrtc.txt is installed only under --webrtc")
+    bootstrap = (ROOT / "scripts/bootstrap.sh").read_text()
+    check('exec "$SRC_DIR/scripts/install-proxy.sh" "$@"' in bootstrap,
+          "bootstrap passes its arguments on, so the one-liner takes --webrtc")
 
 
 def _config_block() -> str:
@@ -663,7 +700,8 @@ def test_standalone_image() -> None:
         probe.write_text(
             re.sub(
                 r"^exec python3 .*$",
-                'echo "token_exported=${BLINK_PROXY_TOKEN:+yes}"',
+                'echo "token_exported=${BLINK_PROXY_TOKEN:+yes}"\n'
+                'echo "webrtc_dir=$BLINK_WEBRTC_PACKAGES_DIR"',
                 entrypoint,
                 flags=re.M,
             )
@@ -682,6 +720,8 @@ def test_standalone_image() -> None:
         config = json.loads((data / "config.json").read_text())
         token = data / "proxy-token"
         check("token_exported=yes" in out, "a generated token reaches the proxy process")
+        check(f"webrtc_dir={data}/webrtc\n" in out,
+              "WebRTC live view's packages are installed inside the volume")
         check(config["cameras"] == {} and config["host"] == "0.0.0.0", "the container config discovers cameras")
         check(
             all(str(data) in config[key] for key in ("auth_file", "hls_dir", "liveview_cache_dir", "clip_cache_dir")),
@@ -751,11 +791,37 @@ def test_requirements_are_stated_once_and_true() -> None:
         for line in requirements.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
+    names = {entry.split("=")[0].split(">")[0] for entry in entries}
     check(
-        {entry.split("=")[0].split(">")[0] for entry in entries}
-        == {"aiohttp", "blinkpy", "certifi"},
-        "the requirements file still declares exactly the three dependencies",
+        names == {"aiohttp", "blinkpy", "certifi"},
+        "the requirements file declares exactly the three dependencies",
     )
+    # WebRTC live view reaches into aiortc's receiver, so its stack is pinned
+    # exactly, in a file of its own that only installs where a camera needs it.
+    webrtc_entries = [
+        line.strip()
+        for line in (ROOT / "proxy/requirements-webrtc.txt").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    webrtc = {
+        "aiortc", "av", "aioice", "pylibsrtp", "pyee", "pyOpenSSL", "cryptography",
+        "cffi", "pycparser", "google-crc32c", "dnspython", "ifaddr", "typing_extensions",
+    }
+    check(
+        {entry.split("=")[0] for entry in webrtc_entries} == webrtc,
+        "requirements-webrtc.txt declares the WebRTC set, typing_extensions included",
+    )
+    check(
+        all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9.]*", entry) for entry in webrtc_entries),
+        "every WebRTC dependency is pinned exactly",
+    )
+    lock = subprocess.run(
+        [sys.executable, "scripts/lock-webrtc.py", "--check"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    if lock.returncode:
+        print(f"        {lock.stdout.strip()}")
+    check(lock.returncode == 0, "the hash lock matches requirements-webrtc.txt")
     check(
         all("why" not in entry.lower() for entry in entries),
         "the explanations are comments, not requirement lines",
@@ -979,8 +1045,13 @@ def test_addon_reaches_the_options_that_matter() -> None:
     build = (ROOT / "addon/build_config.py").read_text()
 
     excluded = config.get("backup_exclude") or []
-    for name in ("clips/", "liveviews/"):
+    for name in ("clips/", "liveviews/", "webrtc/"):
         check(name in excluded, f"{name} stays out of every snapshot")
+    # The excluded name has to be where the proxy actually installs.
+    check(
+        "export BLINK_WEBRTC_PACKAGES_DIR=/data/webrtc\n" in (ROOT / "addon/run.sh").read_text(),
+        "the WebRTC packages go to /data/webrtc, the directory left out of backups",
+    )
 
     for key in (
         "ptt_disabled_product_types",
@@ -1278,6 +1349,7 @@ def main() -> int:
         test_generator_shapes,
         test_proxy_copies_match,
         test_install_token,
+        test_install_webrtc_flag,
         test_install_writes_config,
         test_addon_token_handoff,
         test_versions_agree,
