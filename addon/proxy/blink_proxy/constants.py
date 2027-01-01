@@ -187,3 +187,12 @@ SLOW_LIVEVIEW_KBPS = 32
 # anything: the first picture's packets can come in one burst.
 SLOW_LIVEVIEW_MIN_SECONDS = 2.0
 SLOW_LIVEVIEW_CODE = "E-012"
+
+# Cameras Blink streams over WebRTC instead of IMMI (webrtc.py). The Mini
+# Pan-Tilt 2K+ is the one known: every REST liveview variant fails for it,
+# while the Blink app streams it over WebRTC.
+WEBRTC_PRODUCT_TYPES = frozenset({"dunlin"})
+# The v2 owl liveview's "Mini is offline". It comes from Blink's stale v3 view
+# of a camera that only the WebRTC path can reach, so a Mini answered with it
+# is tried over WebRTC if Blink lists a Ring device id for it.
+BLINK_MINI_OFFLINE_CODE = 1929

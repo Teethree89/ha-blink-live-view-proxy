@@ -13,6 +13,10 @@ PORT="${PROXY_PORT:-8088}"
 
 mkdir -p "$DATA_DIR"
 
+# Where the proxy installs WebRTC live view's packages when a camera needs
+# them, so they survive a container replacement with the rest of /data.
+export BLINK_WEBRTC_PACKAGES_DIR="${BLINK_WEBRTC_PACKAGES_DIR:-$DATA_DIR/webrtc}"
+
 # Only defaults that differ from the built-in ones are written, so upgrades
 # keep inheriting new defaults instead of freezing this file's idea of them.
 if [ ! -f "$CONFIG_FILE" ]; then

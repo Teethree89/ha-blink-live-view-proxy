@@ -31,6 +31,14 @@ one. `update` names one of `systemd`, `supervisor`, `container`, or `manual`,
 says whether the proxy can start an update itself, and includes a human-readable
 reason when it cannot.
 
+`environment`, also only for an authorized request, names the Python, the
+blinkpy and the ffmpeg the proxy runs with, and `environment.webrtc` the state
+of WebRTC live view's packages as `{"state", "detail"}`. `state` is one of
+`not_needed` (no camera on the account uses WebRTC), `installing`, `installed`,
+`failed` (with pip's reason and when the next attempt may start, or why they
+do not import on this host) and `missing` (a camera needs them and they are
+not there, with what to do).
+
 A negative `token_seconds_remaining` is normal and is not a fault. BlinkPy
 refreshes lazily: `Auth.query()` checks `need_refresh()` and renews the token
 inline before the request that needs it. An idle proxy therefore sits with an
@@ -196,6 +204,12 @@ Useful `mpegts` query parameters:
 - `seconds`: maximum session length requested by the direct player
 - `session`: browser session ID used by push-to-talk
 - `force=1`: bypass local cooldown after a previous live view
+
+A camera that streams over WebRTC needs `aiortc` and `av`. While the add-on or
+the Docker image is still downloading them, both live-view routes answer `503`
+with `Retry-After`. When they are not available, because the download failed,
+they do not import on this host, or a systemd install was set up without
+`--webrtc`, both answer `502` with the reason in the body.
 
 ## Blink Devices
 

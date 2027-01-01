@@ -214,7 +214,9 @@ Everything else the add-on keeps is under `/data`: the Blink refresh token
 (`blink-auth.json`), the generated proxy token, HLS segments while a live view
 is open, the last watched live view per camera, and from 0.7.0 a clip cache at
 `/data/clips` — each local clip fetched from Blink once, with its first-frame
-thumbnail beside it, pruned oldest-first past 512 MB.
+thumbnail beside it, pruned oldest-first past 512 MB. With a Mini Pan-Tilt
+2K+ on the account, `/data/webrtc` holds `aiortc` and `av` for its WebRTC live
+view, downloaded once when the account signs in and left out of backups.
 
 ## Health Check
 

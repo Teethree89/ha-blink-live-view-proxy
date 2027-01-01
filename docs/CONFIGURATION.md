@@ -139,8 +139,9 @@ Blink can still end sessions early.
 ## Live View Transports
 
 Blink does not hand every camera the same kind of live-view URL, and the proxy
-reads both. The transport is chosen per camera from whatever Blink returns —
-there is nothing to configure, and which one a camera gets is Blink's decision
+reads all of them. The transport is chosen per camera from whatever Blink
+returns, or, for the Mini Pan-Tilt 2K+, from its product type — there is
+nothing to configure, and which one a camera gets is otherwise Blink's decision
 and can change under you.
 
 - **`immis://`** — Blink's own framing, used by the newer battery cameras
@@ -148,12 +149,35 @@ and can change under you.
   path the proxy has always taken.
 - **`rtsps://`** — handed to the oldest generations, `xt` and `white`. Before
   0.5.0 these were rejected outright and had no live view at all.
+- **WebRTC** — the Mini Pan-Tilt 2K+ (`dunlin`), which goes straight to it by
+  product type, and any other Mini whose live-view request Blink refuses with
+  code 1929 ("Mini is offline") while listing a Ring device id for it. Video
+  only. Nothing is decoded: the proxy muxes the camera's H.264 into the same
+  MPEG-TS stream as the other transports, timed by the camera's RTP clock. The
+  proxy needs outbound UDP to Blink's media servers; it does not use their
+  TCP/443 candidates.
+
+  WebRTC needs `aiortc` and `av`, which the add-on and Docker image do not
+  carry. After an account with one of these cameras signs in, the proxy
+  downloads them in the background into `/data/webrtc/<key>` (about 43 MB,
+  about 120–170 MB on disk), where the key names the Python, the architecture
+  and the pinned versions, so an image with a different Python never loads
+  them, and the directory an earlier image left is deleted after the next
+  sign-in. Every file is checked against the hashes in
+  `proxy/blink_proxy/requirements-webrtc.lock`, and a half-finished download is
+  never used. A live view that arrives while they install answers 503 with
+  `Retry-After`, which the integration passes on. If they cannot be
+  installed, or are installed but do not import, it answers 502 with the
+  reason, and `/status` reports them as failed; a later live view tries a
+  failed download again. A systemd install has no download: add
+  them with `scripts/install-proxy.sh --webrtc`, on Python 3.11 or newer.
 
 The one user-visible difference is that **push-to-talk is not available on a
-camera using the RTSP transport**: the transport carries no upstream audio
-channel, so the proxy raises `push-to-talk is not available over RTSP` rather
-than appearing to send audio nowhere. Everything else — the MSE player, HLS,
-"End", snapshots, motion controls — behaves the same on both.
+camera using the RTSP or WebRTC transport**: RTSP carries no upstream audio
+channel, and the WebRTC session is video only, so the proxy raises
+`push-to-talk is not available over RTSP` (or `over WebRTC`) rather than
+appearing to send audio nowhere. Everything else — the MSE player, HLS, "End",
+snapshots, motion controls — behaves the same on all three.
 
 ### A camera that announces audio and sends none
 

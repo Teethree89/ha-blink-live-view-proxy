@@ -20,7 +20,8 @@ services:
     ports:
       - "8088:8088"
     volumes:
-      # The Blink refresh token, the generated proxy token, config and caches.
+      # The Blink refresh token, the generated proxy token, config, caches, and
+      # the WebRTC live view packages when a camera needs them.
       - blink-proxy-data:/data
     # Keep the credentials out of this file and out of `docker inspect` output
     # as much as the platform allows: put them in blink.env, chmod 600.

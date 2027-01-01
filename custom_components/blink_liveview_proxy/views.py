@@ -570,14 +570,18 @@ async def _open_proxy_response(
         response.close()
         raise web.HTTPNotFound(text="Proxy resource not found\n")
     if response.status == 503:
-        # The proxy is up but its Blink client is not ready - it is signing in,
-        # or reconnecting. Collapsing that into 502 told the browser the
-        # gateway was broken and left a permanent broken thumbnail; 503 is
-        # honest and is what the viewer retries on.
+        # The proxy is up but not ready - its Blink client is signing in or
+        # reconnecting, or WebRTC live view's packages are still installing.
+        # Collapsing that into 502 told the browser the gateway was broken and
+        # left a permanent broken thumbnail; 503 is honest and is what the
+        # viewer retries on. The proxy's Retry-After, when it sends one, is
+        # passed on.
+        retry_after = response.headers.get("Retry-After")
         body = await response.text()
         response.close()
         raise web.HTTPServiceUnavailable(
-            text=body or "The proxy is not ready yet\n"
+            text=body or "The proxy is not ready yet\n",
+            headers={"Retry-After": retry_after} if retry_after else None,
         )
     if response.status == 416:
         # An unsatisfiable Range. The proxy answers it correctly, and says in

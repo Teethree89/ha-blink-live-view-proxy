@@ -1,0 +1,25 @@
+# WebRTC live view, for the cameras Blink no longer serves over IMMI: the Mini
+# Pan-Tilt 2K+. aiortc receives the stream and av (PyAV) writes it out as
+# MPEG-TS; the rest are their own dependencies. All pinned exactly, not ranged:
+# webrtc.py takes aiortc's assembled frames from inside its receiver, which is
+# not public API, so a new aiortc release has to be read before it is let in.
+# scripts/install-proxy.sh --webrtc and CI install this file. The add-on and the
+# Docker image install blink_proxy/requirements-webrtc.lock, generated from it
+# by scripts/lock-webrtc.py, into /data when a camera needs them.
+aiortc==1.18.0
+av==18.1.1
+aioice==0.15.1
+pylibsrtp==1.2.0
+pyee==13.0.1
+pyOpenSSL==26.5.1
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12
+# 1.9.x is published as source only. 1.8.0 has wheels for glibc and macOS, and
+# Home Assistant's musl index serves a pure Python one, so no compiler is needed.
+google-crc32c==1.8.0
+dnspython==2.9.2
+ifaddr==0.2.0
+# pyee needs it on every Python, including the Docker image's 3.13, where
+# nothing else installs it. Listed because the on-demand install uses --no-deps.
+typing_extensions==4.16.0

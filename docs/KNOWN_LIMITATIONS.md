@@ -61,6 +61,23 @@
 - Which transport a camera gets is Blink's decision, not a setting. A model
   moved from `rtsps://` to `immis://` by Blink would gain push-to-talk, and a
   model moved the other way would lose it, with no change here.
+- **The Mini Pan-Tilt 2K+ streams over WebRTC, video only.** There is no audio,
+  push-to-talk, lamp or pan/tilt over that transport; push-to-talk fails with
+  `push-to-talk is not available over WebRTC`. The signalling protocol is
+  Blink's own and undocumented, so Blink can change it without notice. Blink
+  resends lost packets, because the proxy's offer includes RTX. A packet that
+  still never arrives costs only the frame it was in, and the picture may show
+  artefacts until the next keyframe, about 2 seconds later. One session takes
+  about a third of a Cortex-A55 core at 2K, roughly 9 % of a Home Assistant
+  Green.
+- **The Mini Pan-Tilt 2K+'s first live view can wait for a download.** The
+  add-on and the Docker image download `aiortc` and `av` (about 43 MB) when an
+  account with that camera signs in. Offline, that camera has no live view
+  until they can be downloaded; other cameras are unaffected. The musl wheel of
+  one dependency, `google-crc32c`, exists only on Home Assistant's wheel index,
+  so a change to that file would fail this download, and only this download.
+  WebRTC live view is tested with a live session on aarch64; amd64 passes the
+  offline tests but is not yet tested with a live session.
 - On low-power Android wall panels, tap-to-toggle talk is more reliable than
   press-and-hold because WebView is decoding video and capturing microphone
   audio at the same time.

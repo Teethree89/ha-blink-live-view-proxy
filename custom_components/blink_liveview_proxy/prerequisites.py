@@ -195,6 +195,50 @@ def _ffmpeg(facts: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _webrtc(facts: dict[str, Any]) -> dict[str, Any]:
+    """Whether the packages WebRTC live view needs are there, or on their way."""
+    environment = facts.get("environment")
+    webrtc = environment.get("webrtc") if isinstance(environment, dict) else None
+    reported = webrtc.get("state") if isinstance(webrtc, dict) else None
+
+    if not isinstance(environment, dict):
+        state, detail = UNKNOWN, _unreported(facts)
+    elif not isinstance(webrtc, dict):
+        state, detail = UNKNOWN, (
+            "This proxy does not report WebRTC live view packages; proxies "
+            "before WebRTC live view do not have it at all."
+        )
+    elif reported in ("installed", "not_needed"):
+        state, detail = OK, str(webrtc.get("detail") or "")
+    elif reported in ("failed", "missing"):
+        state, detail = MISSING, str(webrtc.get("detail") or "")
+    else:
+        # Installing, or a state this integration does not know yet.
+        state, detail = UNKNOWN, str(webrtc.get("detail") or "")
+
+    return _row(
+        "webrtc",
+        "WebRTC live view packages",
+        state,
+        detail,
+        "Live view on the Mini Pan-Tilt 2K+",
+        False,
+        [
+            "Only the Mini Pan-Tilt 2K+, and a Mini that Blink refuses with "
+            "code 1929, use WebRTC. Every other camera works without these "
+            "packages.",
+            "Add-on and Docker installs download them by themselves (about "
+            "43 MB, about 120–170 MB on disk) into /data/webrtc/ after an "
+            "account with one of those cameras signs in. There is nothing to "
+            "do; a failed download is retried by the next live view.",
+            "systemd host: sudo /opt/src/ha-blink-live-view-proxy/scripts/"
+            "install-proxy.sh --webrtc (Python 3.11 or newer). Later updates "
+            "keep them.",
+        ],
+        f"{DOCS_BASE}/CONFIGURATION.md#live-view-transports",
+    )
+
+
 def _dashboard_resource(facts: dict[str, Any]) -> dict[str, Any]:
     """Whether the dialog module is in Lovelace's resource list.
 
@@ -468,6 +512,7 @@ def build(facts: dict[str, Any]) -> list[dict[str, Any]]:
         _integration_update(facts),
         _blinkpy(facts),
         _ffmpeg(facts),
+        _webrtc(facts),
         _dashboard_resource(facts),
         _frontend_card(facts, "button-card"),
         _frontend_card(facts, "auto-entities"),

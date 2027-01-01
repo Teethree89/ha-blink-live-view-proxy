@@ -28,6 +28,9 @@ else
     BLINK_PROXY_TOKEN="$(cat "$TOKEN_FILE")"
 fi
 export BLINK_USERNAME BLINK_PASSWORD BLINK_PROXY_TOKEN
+# Where the proxy installs WebRTC live view's packages when a camera needs
+# them. Left out of backups in config.yaml.
+export BLINK_WEBRTC_PACKAGES_DIR=/data/webrtc
 
 PORT="$(bashio::config 'port')"
 

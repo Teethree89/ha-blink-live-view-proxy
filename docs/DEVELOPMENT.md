@@ -25,10 +25,28 @@ node --check custom_components/blink_liveview_proxy/frontend/blink-liveview-dial
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r proxy/requirements.txt
+python -m pip install -r proxy/requirements-webrtc.txt   # WebRTC live view
 cp proxy/example-config.json proxy/config.json
 python proxy/blink_liveview_proxy.py --config proxy/config.json list
 python proxy/blink_liveview_proxy.py --config proxy/config.json serve
 ```
+
+## WebRTC packages
+
+`aiortc`, `av` and their dependencies are pinned in
+`proxy/requirements-webrtc.txt`. The add-on and the Docker image install them
+at run time from `proxy/blink_proxy/requirements-webrtc.lock`, which lists the
+hash of every wheel either image can pick. To change a pin, edit the `.txt`,
+regenerate the lock, and commit both:
+
+```bash
+python scripts/lock-webrtc.py           # needs the network
+python scripts/lock-webrtc.py --check   # offline; test_assets.py runs it
+```
+
+A change of Python in either base image needs the lock regenerated in the same
+change. The image smoke test (`scripts/smoke-image.py`) installs the lock in
+all four images, so a lock that does not cover one fails there.
 
 ## Endpoint Smoke Tests
 
@@ -60,7 +78,7 @@ requiring a separate `/config/www` copy.
 No Home Assistant, no Blink account, no network. From the repo root:
 
 ```bash
-pip install pyyaml -r proxy/requirements.txt
+pip install pyyaml -r proxy/requirements.txt -r proxy/requirements-webrtc.txt
 python tests/test_playlist.py        # HLS playlist rewriting
 python tests/test_assets.py          # shipped YAML/JSON, manifest, generator
 python tests/test_login_decisions.py # stale-PIN handling, PTT eligibility
@@ -69,6 +87,9 @@ python tests/test_ffmpeg_log.py      # ffmpeg failure messages
 python tests/test_frontend_resource.py  # Lovelace resource registration
 python tests/test_device_poll.py     # Blink device poll: never signs in
 python tests/test_blink_devices.py   # Blink entity ids and values
+python tests/test_webrtc.py          # WebRTC session against a fake Blink
+python tests/test_webrtc_routing.py  # which cameras go over WebRTC
+python tests/test_webrtc_packages.py # WebRTC packages installed on demand
 ```
 
 The Blink entity platforms are tested inside real Home Assistant, which the

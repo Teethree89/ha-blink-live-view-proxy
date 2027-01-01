@@ -6,6 +6,22 @@ OPT_DIR="${OPT_DIR:-/opt/blink-liveview-proxy}"
 ETC_DIR="${ETC_DIR:-/etc/blink-liveview-proxy}"
 STATE_DIR="${STATE_DIR:-/var/lib/blink-liveview-proxy}"
 
+# --webrtc adds aiortc and av, which WebRTC live view needs: the Mini Pan-Tilt
+# 2K+, and a Mini Blink refuses with code 1929. Every other camera works
+# without them.
+WEBRTC=0
+for arg in "$@"; do
+  case "$arg" in
+    --webrtc) WEBRTC=1 ;;
+    *) echo "Unknown option: $arg (the only option is --webrtc)" >&2; exit 2 ;;
+  esac
+done
+# An opted-in install stays opted in when the updater or a plain re-run
+# upgrades it, so its pins move with the code.
+if grep -qs '^WEBRTC=1$' "$ETC_DIR/update.env"; then
+  WEBRTC=1
+fi
+
 # Prerequisites. The proxy needs ffmpeg for HLS and push-to-talk, and
 # python3-venv to build its virtualenv; a fresh Debian/Ubuntu host has neither,
 # and failing later on a missing binary is a poor first impression. Only apt is
@@ -30,16 +46,27 @@ if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) e
   echo "Python 3.10 or newer is required. Found: $(python3 -V 2>&1)" >&2
   exit 1
 fi
+if [ "$WEBRTC" = "1" ] && ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+  echo "WebRTC live view (--webrtc) needs Python 3.11 or newer for aiortc and av. Found: $(python3 -V 2>&1)" >&2
+  exit 1
+fi
 
 install -d "$OPT_DIR" "$ETC_DIR" "$STATE_DIR/secrets"
 install -m 0644 "$ROOT/proxy/blink_liveview_proxy.py" "$OPT_DIR/blink_liveview_proxy.py"
 install -m 0644 "$ROOT/proxy/requirements.txt" "$OPT_DIR/requirements.txt"
+install -m 0644 "$ROOT/proxy/requirements-webrtc.txt" "$OPT_DIR/requirements-webrtc.txt"
 rm -rf "$OPT_DIR/blink_proxy"
 cp -R "$ROOT/proxy/blink_proxy" "$OPT_DIR/blink_proxy"
 
 python3 -m venv "$OPT_DIR/.venv"
 "$OPT_DIR/.venv/bin/python" -m pip install --upgrade pip
 "$OPT_DIR/.venv/bin/python" -m pip install -r "$OPT_DIR/requirements.txt"
+if [ "$WEBRTC" = "1" ]; then
+  "$OPT_DIR/.venv/bin/python" -m pip install -r "$OPT_DIR/requirements-webrtc.txt"
+  WEBRTC_NOTE="installed (aiortc and av, for the Mini Pan-Tilt 2K+)"
+else
+  WEBRTC_NOTE="not installed; rerun with --webrtc for a Mini Pan-Tilt 2K+"
+fi
 
 PROXY_PORT="${PROXY_PORT:-8088}"
 
@@ -114,7 +141,12 @@ install -m 0644 "$ROOT/systemd/blink-liveview-proxy-update.service" \
 install -m 0644 "$ROOT/systemd/blink-liveview-proxy-update.timer" \
   /etc/systemd/system/blink-liveview-proxy-update.timer
 # The updater has to find the checkout this install came from.
-( umask 077; printf 'SRC_DIR=%s\n' "$ROOT" > "$ETC_DIR/update.env" )
+# It also remembers --webrtc, read back at the top of this script.
+( umask 077
+  printf 'SRC_DIR=%s\n' "$ROOT" > "$ETC_DIR/update.env"
+  if [ "$WEBRTC" = "1" ]; then
+    printf 'WEBRTC=1\n' >> "$ETC_DIR/update.env"
+  fi )
 
 # The *schedule* stays off unless asked for. That is what restarts the camera
 # proxy on its own at 4am, which is a choice to make deliberately rather than
@@ -158,6 +190,7 @@ Installed and started Blink Live View Proxy.
   Token:    $TOKEN_NOTE
   Auth:     $STATE_DIR/secrets/blink-auth.json - written at first Blink login
   Updates:  $AUTOUPDATE_NOTE
+  WebRTC:   $WEBRTC_NOTE
 
 Nothing else to do on this host. Finish in Home Assistant:
 

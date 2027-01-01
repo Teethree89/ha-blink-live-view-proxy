@@ -108,6 +108,11 @@ apt-get install -y python3 python3-venv ffmpeg
 Python **3.10 or newer** — `blinkpy` and `aiohttp` both require it, and the
 installer stops with a clear message rather than letting pip fail obscurely.
 Debian 12 and Ubuntu 22.04 or newer are fine; Debian 11 ships 3.9 and is not.
+The floor stays 3.10. WebRTC live view, which the Mini Pan-Tilt 2K+ uses,
+needs `aiortc` and `av`, on Python 3.11 or newer. Add them with
+`sudo scripts/install-proxy.sh --webrtc`, or with `| sudo bash -s -- --webrtc`
+on the one-liner for a new install. Later updates keep them. Without them only
+that camera has no live view.
 `ffmpeg` does the HLS packaging and the push-to-talk encode. The installer adds
 whichever of these is missing on apt systems, so this step is only needed for a
 manual install.
@@ -131,7 +136,13 @@ alone.
 
 Environment overrides: `BIND_HOST=127.0.0.1` keeps the proxy on loopback,
 `PROXY_PORT` changes the port, `BLINK_PROXY_TOKEN` supplies your own token, and
-`INSTALL_WATCHDOG=0` skips the watchdog.
+`INSTALL_WATCHDOG=0` skips the watchdog. The `--webrtc` option adds `aiortc`
+and `av` for WebRTC live view (the Mini Pan-Tilt 2K+), and is remembered for
+later upgrades as a `WEBRTC=1` line in `/etc/blink-liveview-proxy/update.env`.
+To turn it off, delete that line. Upgrades then stop updating the packages,
+but they stay in the venv. To remove them too, delete
+`/opt/blink-liveview-proxy/.venv` and re-run `sudo scripts/install-proxy.sh`,
+which builds the venv again without them.
 
 Steps 2a to 2d below are what the script does. Follow them only for a manual
 install — the script covers all of it except the Blink login, which needs a
@@ -336,7 +347,10 @@ docker exec blink-liveview-proxy cat /data/proxy-token
 ```
 
 Keep `/data` on a volume. It holds the Blink refresh token, the proxy token,
-the config, and the caches — losing it means logging in to Blink again.
+the config, and the caches — losing it means logging in to Blink again. With a
+Mini Pan-Tilt 2K+ it also holds the WebRTC live view packages, so a named
+volume keeps them from being downloaded again (about 43 MB) when the container
+is recreated.
 
 Upgrading is `docker compose pull && docker compose up -d`, or `docker pull` and
 recreate. Your `/data` survives.

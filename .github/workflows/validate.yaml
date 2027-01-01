@@ -113,7 +113,7 @@ jobs:
         # Deliberately minimal, and nothing here contacts Blink. A login
         # attempt on every CI run would be rate-limited within minutes and
         # would text the account owner each time.
-        run: pip install pyyaml -r proxy/requirements.txt
+        run: pip install pyyaml -r proxy/requirements.txt -r proxy/requirements-webrtc.txt
 
       - name: Compile every tracked Python file
         run: python -m compileall -q $(git ls-files '*.py')
@@ -180,6 +180,13 @@ jobs:
 
       - name: RTSP relay tests
         run: python tests/test_rtsp.py
+      # A fake signalling server and a loopback aiortc peer; never contacts Blink.
+      - name: WebRTC live view tests
+        run: python tests/test_webrtc.py
+      - name: WebRTC live-view routing tests
+        run: python tests/test_webrtc_routing.py
+      - name: WebRTC packages installed on demand
+        run: python tests/test_webrtc_packages.py
 
       - name: HLS save tests
         run: python tests/test_hls_save.py
